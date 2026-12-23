@@ -58,7 +58,7 @@ class AlertRuleSerializer(serializers.ModelSerializer):
             "id", "alert_type", "is_enabled", "severity",
             "threshold_value", "threshold_unit",
             "notify_mentor_mother", "notify_facility_supervisor",
-            "notify_lga_coordinator", "send_sms", "sms_template_key",
+            "notify_lga_coordinator", "notify_state_supervisor", "send_sms", "sms_template_key",
             "escalate_after_hours", "created_at", "updated_at",
         ]
         read_only_fields = ["id", "alert_type", "created_at", "updated_at"]

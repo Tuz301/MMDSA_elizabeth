@@ -16,6 +16,7 @@ theory of change breaks. That is why the failure rate is a programme alarm.
 from __future__ import annotations
 
 import logging
+import random
 from typing import Any
 
 from django.conf import settings
@@ -114,7 +115,11 @@ def dispatch(message_id: str, task=None) -> dict:
             ]
         )
         if task is not None and message.attempt_count < settings.TERMII["MAX_RETRIES"]:
-            raise task.retry(exc=exc)
+            # 60 s, then 120 s, each with jitter. The retry_backoff option of a
+            # Celery task applies only to autoretry_for, so an explicit retry
+            # must give its own delay.
+            delay = 60 * 2 ** (message.attempt_count - 1)
+            raise task.retry(exc=exc, countdown=delay + random.randint(0, delay // 2))
         message.status = OutboundMessage.Status.FAILED
         message.save(update_fields=["status", "updated_at"])
         return {"sent": False, "reason": str(exc)}
@@ -146,6 +151,10 @@ def _post_to_termii(msisdn: str, body: str) -> dict:
     cfg = settings.TERMII
     if not cfg["API_KEY"]:
         raise GatewayError("No Termii API key is configured.")
+    # The sender name shows on the handset above the text, so the guard applies
+    # to it as well.
+    if not cfg["SENDER_ID"] or not check_outbound_body(cfg["SENDER_ID"]).passed:
+        raise GatewayError("The sender name is not set, or it discloses the programme.")
 
     payload = json.dumps(
         {
@@ -301,6 +310,32 @@ def handle_inbound(msisdn: str, raw_body: str, provider_message_id: str = "") ->
     return inbound
 
 
+def requeue_stalled() -> int:
+    """
+    Hand on every message whose task was lost, for example in a queue outage.
+
+    Half an hour is longer than any retry delay, so a message that is only
+    waiting for its next attempt is not sent twice. A text that is a day old, or
+    whose alert somebody has acknowledged since, would only mislead.
+    """
+    from datetime import timedelta
+
+    from .tasks import send_message
+
+    now = timezone.now()
+    stalled = list(
+        OutboundMessage.objects.filter(
+            status=OutboundMessage.Status.QUEUED,
+            updated_at__lt=now - timedelta(minutes=30),
+            created_at__gte=now - timedelta(days=1),
+            alert__acknowledged_at__isnull=True,
+        ).values_list("pk", flat=True)
+    )
+    for pk in stalled:
+        send_message.delay(str(pk))
+    return len(stalled)
+
+
 def reconcile() -> dict:
     """
     Apply delivery reports that arrived before their message row was updated,
@@ -326,7 +361,11 @@ def reconcile() -> dict:
         status=OutboundMessage.Status.SENT, sent_at__lt=stale_cutoff
     ).update(status=OutboundMessage.Status.EXPIRED, updated_at=timezone.now())
 
-    return {"reports_applied": applied, "messages_expired": expired}
+    return {
+        "reports_applied": applied,
+        "messages_expired": expired,
+        "messages_requeued": requeue_stalled(),
+    }
 
 
 #: Callback payload keys that carry personal data. The telephone number is

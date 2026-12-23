@@ -51,6 +51,18 @@ billing alarm — cost surprises are incidents too.
 - **A bad alert rule change**: no deploy needed — set `is_enabled=false` or
   restore the threshold in the admin; the audit log holds every prior value.
 
+## The text to the state supervisor
+
+The engine runs every 15 minutes. When a positive result has no acknowledgement
+2 hours after entry, each active state supervisor of that state gets one text.
+It gives the Baby Code and the facility code. It accepts no reply, because a
+reply counts as an acknowledgement, and only the facility can acknowledge.
+
+- To change the delay, change `threshold_value` on the `POS_UNACK` rule. This
+  also changes when the alert appears on screen.
+- If the log says "was not texted", no state supervisor with a telephone number
+  exists for that state. Create one with `provision_user --state-code`.
+
 ## When an alarm fires
 
 **`EidResultsUnacknowledged48h` (the one that matters most).** A positive

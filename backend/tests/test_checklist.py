@@ -241,8 +241,8 @@ def test_a_silent_gateway_is_a_gateway_fault(settings):
         silent.bind(("127.0.0.1", 0))
         silent.listen(1)
         settings.TERMII = {
-            **settings.TERMII, "API_KEY": "x", "TIMEOUT_SECONDS": 0.3,
+            **settings.TERMII, "API_KEY": "x", "SENDER_ID": "Neutral", "TIMEOUT_SECONDS": 0.3,
             "BASE_URL": f"http://127.0.0.1:{silent.getsockname()[1]}",
         }
-        with pytest.raises(gateway.GatewayError):
+        with pytest.raises(gateway.GatewayError, match="Could not reach"):
             gateway._post_to_termii("+2348010000000", "text")

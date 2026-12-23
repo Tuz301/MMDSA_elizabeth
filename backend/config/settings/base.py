@@ -218,7 +218,8 @@ CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 TERMII = {
     "BASE_URL": os.environ.get("TERMII_BASE_URL", "https://api.ng.termii.com"),
     "API_KEY": os.environ.get("TERMII_API_KEY", ""),
-    "SENDER_ID": os.environ.get("TERMII_SENDER_ID", "IHVN-PMTCT"),
+    # No default. It must be a neutral name that is registered with Termii.
+    "SENDER_ID": os.environ.get("TERMII_SENDER_ID", ""),
     "CHANNEL": "dnd",  # Reaches numbers on the Do Not Disturb list.
     "TIMEOUT_SECONDS": 15,
     "MAX_RETRIES": 3,

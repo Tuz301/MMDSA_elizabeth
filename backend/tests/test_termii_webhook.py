@@ -165,7 +165,7 @@ class TestDeliveryReports:
             "message_id": message_id,
             "status": status,
             "receiver": "+2348010000000",
-            "message": "IHVN: Baby B2345678 needs a visit.",
+            "message": "Baby B2345678 needs a visit.",
         }
 
     def test_a_report_for_a_known_message_marks_it_delivered(

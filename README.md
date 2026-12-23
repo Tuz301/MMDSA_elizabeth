@@ -1,7 +1,7 @@
 # Mentor Mother Digital Supervision Application
 
 Backend and infrastructure for the PMTCT supervision pilot.
-A joint project of IHVN and DataPharm Technologies Limited.
+A joint project of APIN and DataPharm Technologies Limited.
 
 ## What this system is for
 
@@ -171,11 +171,10 @@ one configuration this repository refuses to make easy.
 
 ## What is not built
 
-- Text messages from alerts. Each alert rule stores who to notify and which
-  message to send, but nothing reads those fields: the engine raises the alert
-  on screen and stops. Only appointment reminders send a message today. Who
-  receives a message about a positive result, and when, is a protocol decision
-  that must be made before this is wired.
+- Text messages from the other alerts. A positive result that nobody has
+  acknowledged in 2 hours sends one text to each state supervisor of that
+  state. The other rules store who to notify and which message to send, but
+  nothing reads those fields: the engine raises the alert on screen and stops.
 - The React Native client for mentor mothers (see the channel section above).
 - A live Termii integration test. This is the largest remaining risk. The whole
   causal chain assumes two-way SMS is reliable on the pilot networks, and that

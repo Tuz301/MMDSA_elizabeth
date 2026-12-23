@@ -84,6 +84,8 @@ class AlertRule(BaseModel):
     notify_mentor_mother = models.BooleanField(default=False)
     notify_facility_supervisor = models.BooleanField(default=True)
     notify_lga_coordinator = models.BooleanField(default=False)
+    # The only one of the four that sends a text today. See engine.py.
+    notify_state_supervisor = models.BooleanField(default=False)
 
     send_sms = models.BooleanField(default=False)
     sms_template_key = models.CharField(max_length=40, blank=True)

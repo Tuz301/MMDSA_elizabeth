@@ -77,7 +77,7 @@ observability.addStackDependency(appStack);
 cdk.Tags.of(app).add('Project', 'MentorMotherDigitalSupervision');
 cdk.Tags.of(app).add('Environment', config.envName);
 cdk.Tags.of(app).add('Owner', 'DataPharm-Technologies');
-cdk.Tags.of(app).add('Partner', 'IHVN');
+cdk.Tags.of(app).add('Partner', 'APIN');
 cdk.Tags.of(app).add('Funder', 'CDC-PEPFAR-Innovation');
 cdk.Tags.of(app).add('DataClassification', 'PHI-Restricted');
 cdk.Tags.of(app).add('ManagedBy', 'AWS-CDK');

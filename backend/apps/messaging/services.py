@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from django.db import transaction
+
 from .models import MessageTemplate, OutboundMessage
 
 
@@ -43,18 +45,33 @@ def queue_templated_message(
 
     from .tasks import send_message
 
-    send_message.delay(str(message.pk))
+    # After the commit: a worker that starts sooner cannot find the row. If the
+    # queue is down the row stays QUEUED, and requeue_stalled sends it later.
+    transaction.on_commit(lambda: send_message.delay(str(message.pk)), robust=True)
     return message
 
 
 #: Starting template set. Every body is written to survive the privacy guard:
-#: no clinical word, no name, no date in numeric form.
+#: no clinical word, no name, no date in numeric form. No body names the partner
+#: either. The partner is known for one kind of work, and its name on a handset
+#: says as much as a clinical word does.
 DEFAULT_TEMPLATES = [
+    {
+        "key": "state_unacknowledged",
+        "language": "en",
+        "body": (
+            "URGENT: Baby {baby_code} at facility {facility_code} needs same-day "
+            "follow up and nobody has confirmed it. Please call the facility "
+            "supervisor now."
+        ),
+        "expects_reply": False,
+        "reply_keywords": [],
+    },
     {
         "key": "eid_reminder",
         "language": "en",
         "body": (
-            "IHVN: Baby {baby_code} has a clinic appointment on "
+            "Baby {baby_code} has a clinic appointment on "
             "{due_date_words}. Please support the family to attend. "
             "Reply SEEN to confirm."
         ),
@@ -65,7 +82,7 @@ DEFAULT_TEMPLATES = [
         "key": "urgent_follow_up",
         "language": "en",
         "body": (
-            "IHVN URGENT: Baby {baby_code} needs a same-day clinic visit. "
+            "URGENT: Baby {baby_code} needs a same-day clinic visit. "
             "Please contact the family now and reply DONE when you have."
         ),
         "expects_reply": True,
@@ -75,7 +92,7 @@ DEFAULT_TEMPLATES = [
         "key": "linkage_overdue",
         "language": "en",
         "body": (
-            "IHVN: Baby {baby_code} still needs to attend the clinic. "
+            "Baby {baby_code} still needs to attend the clinic. "
             "Please follow up today and reply DONE."
         ),
         "expects_reply": True,
@@ -85,7 +102,7 @@ DEFAULT_TEMPLATES = [
         "key": "appointment_missed",
         "language": "en",
         "body": (
-            "IHVN: Baby {baby_code} did not attend on {due_date_words}. "
+            "Baby {baby_code} did not attend on {due_date_words}. "
             "Please visit the family and reply DONE."
         ),
         "expects_reply": True,
@@ -95,7 +112,7 @@ DEFAULT_TEMPLATES = [
         "key": "sync_reminder",
         "language": "en",
         "body": (
-            "IHVN: Your records have not reached the office. Please open the "
+            "Your records have not reached the office. Please open the "
             "app where there is network so it can send them."
         ),
         "expects_reply": False,
@@ -105,7 +122,7 @@ DEFAULT_TEMPLATES = [
         "key": "eid_reminder",
         "language": "ha",
         "body": (
-            "IHVN: Jariri {baby_code} yana da alkawari a asibiti ranar "
+            "Jariri {baby_code} yana da alkawari a asibiti ranar "
             "{due_date_words}. Ka taimaka iyali su zo. Amsa da SEEN."
         ),
         "expects_reply": True,
