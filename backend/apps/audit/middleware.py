@@ -29,16 +29,18 @@ def set_request_context(context: dict[str, Any]) -> None:
 
 
 class AuditContextMiddleware:
-    """Records the acting user, the client address and the request path."""
+    """Records the request, the client address and the request path."""
 
     def __init__(self, get_response):
         self.get_response = get_response
 
     def __call__(self, request):
-        user = getattr(request, "user", None)
         set_request_context(
             {
-                "user": user if getattr(user, "is_authenticated", False) else None,
+                # The request, not its user. A bearer token is checked inside
+                # the view, after this line runs, so reading the user here
+                # recorded every API caller as anonymous.
+                "request": request,
                 "ip_address": self._client_ip(request),
                 "user_agent": request.META.get("HTTP_USER_AGENT", "")[:300],
                 "path": request.path[:200],

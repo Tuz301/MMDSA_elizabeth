@@ -25,7 +25,9 @@ def record(
     the module docstring in apps.audit.models.
     """
     context = get_request_context()
-    user = context.get("user")
+    user = getattr(context.get("request"), "user", None)
+    if not getattr(user, "is_authenticated", False):
+        user = None
 
     return AuditLog.objects.create(
         actor=user,

@@ -11,8 +11,17 @@
 import { NavLink, Outlet } from "react-router-dom";
 
 import { useMe } from "../api/hooks";
-import { useAuth } from "../auth/AuthContext";
+import { AUTH_MODE, useAuth } from "../auth/AuthContext";
 import { ErrorBanner } from "./ui";
+
+export function DemoBanner() {
+  return (
+    <div className="demo-banner" role="note">
+      <strong>Demonstration.</strong> Every record is made up. Do not enter real
+      patient details: other visitors can see what you type. It reloads every night.
+    </div>
+  );
+}
 
 export function Layout() {
   const { data: me, error, isLoading } = useMe();
@@ -34,6 +43,8 @@ export function Layout() {
   const clinical = me.may_enter_clinical_data;
 
   return (
+    <>
+    {AUTH_MODE === "demo" && <DemoBanner />}
     <div className="shell">
       <aside className="sidebar">
         <div className="brand">
@@ -46,6 +57,7 @@ export function Layout() {
           {clinical && <NavLink to="/eid">EID cascade</NavLink>}
           <NavLink to="/visits">Home visits</NavLink>
           {clinical && <NavLink to="/registry">Registry</NavLink>}
+          <NavLink to="/analytics">Analytics</NavLink>
         </nav>
         <div className="whoami">
           <span className="whoami-detail">
@@ -54,7 +66,7 @@ export function Layout() {
             <div>{scope}</div>
           </span>
           <button className="subtle" style={{ marginTop: 10 }} onClick={signOut}>
-            Sign out
+            {AUTH_MODE === "demo" ? "Switch role" : "Sign out"}
           </button>
         </div>
       </aside>
@@ -62,5 +74,6 @@ export function Layout() {
         <Outlet context={me} />
       </main>
     </div>
+    </>
   );
 }

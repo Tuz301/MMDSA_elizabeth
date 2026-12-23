@@ -91,6 +91,8 @@ h1 { font-size: 22px; margin: 0 0 4px; }
 .subtitle { color: var(--ink-soft); margin: 0 0 20px; }
 h2 { font-size: 16px; margin: 28px 0 10px; }
 
+.sidebar button.subtle { color: #ffffff; border-color: #6b7a92; }
+
 /* -- Cards and stat tiles ------------------------------------------------- */
 
 .card {
@@ -305,3 +307,39 @@ label { display: block; font-size: 13px; color: var(--ink-soft); margin-bottom: 
   .sidebar .whoami button { margin-top: 0 !important; }
   .main { padding: 16px; }
 }
+
+/* -- Analytics -------------------------------------------------------------- */
+
+.panel { margin-bottom: 16px; }
+.panel h2 { margin: 0 0 4px; }
+.how { color: var(--ink-soft); font-size: 13px; margin: 0 0 10px; max-width: 78ch; }
+.panel details { color: var(--ink-soft); font-size: 13px; margin-top: 8px; max-width: 78ch; }
+.panel summary { cursor: pointer; }
+.chart { overflow-x: auto; }
+.chart > svg { display: block; width: 100%; min-width: 640px; }
+.chart svg { fill: var(--ink-soft); font-size: 12px; }
+.mark { cursor: pointer; }
+.mark:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.legend { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 6px 0 0; padding: 0; font-size: 13px; }
+.legend li { display: flex; align-items: center; gap: 6px; }
+.hex-maps { display: flex; gap: 28px; flex-wrap: wrap; }
+.hex-maps > div { max-width: 100%; }
+.hex-maps svg { display: block; width: 100%; margin-top: 8px; }
+.ramp { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-top: 10px; }
+.ramp i { width: 140px; height: 10px; border-radius: 3px; background: linear-gradient(to right, color-mix(in srgb, var(--accent) 12%, var(--card)), var(--accent)); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 16px; min-height: 32px; }
+.chip { background: var(--accent-soft); color: var(--accent); border-color: transparent; border-radius: 999px; padding: 4px 12px; font-size: 13px; }
+.subtle-text { color: var(--ink-soft); font-size: 13px; }
+.check { display: flex; align-items: center; gap: 8px; color: var(--ink); margin: 0; }
+.check input { flex-shrink: 0; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+/* -- Demonstration ---------------------------------------------------------- */
+
+.demo-banner { background: var(--warn-soft); color: var(--ink); padding: 8px 16px; font-size: 13px; text-align: center; }
+.role-list { display: grid; gap: 8px; }
+.role-list button { text-align: left; background: var(--card); color: var(--ink); border-color: var(--line); padding: 10px 14px; }
+.role-list button:hover { border-color: var(--accent); background: var(--accent-soft); filter: none; }
+.role-list strong { display: block; }
+.role-list span { color: var(--ink-soft); font-size: 13px; }
+.login-card.wide { max-width: 480px; }

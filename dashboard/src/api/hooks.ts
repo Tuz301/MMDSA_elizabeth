@@ -23,6 +23,7 @@ import type {
   EidAppointment,
   EidSample,
   Facility,
+  FacilityMonths,
   GeospatialAnomaly,
   HomeVisit,
   Infant,
@@ -49,6 +50,14 @@ export function useMetricsSummary() {
     queryKey: ["metrics-summary"],
     queryFn: () => api.get<MetricsSummary>("/api/v1/metrics/summary/"),
     refetchInterval: WORKLIST_REFRESH_MS,
+  });
+}
+
+export function useFacilityMonths() {
+  return useQuery({
+    queryKey: ["facility-months"],
+    queryFn: () => api.get<FacilityMonths>("/api/v1/metrics/facilities/"),
+    staleTime: 5 * 60_000,
   });
 }
 

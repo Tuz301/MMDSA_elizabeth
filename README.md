@@ -133,6 +133,31 @@ bucket behind CloudFront. Health workers are provisioned with
 `manage.py provision_user`, which creates the Cognito account and the Django
 row as one act. The full procedure is `infra/README.md`.
 
+## The public demonstration
+
+`config/settings/demo.py` runs the application on made-up data, with one-click
+entry for each role in place of Cognito. `vercel.json` deploys it: the
+dashboard and the API on one address, with PostgreSQL behind them. It exists to
+show the system to reviewers. It is not the pilot and must never hold a
+patient record.
+
+- The sign-in lives in `apps.demo`, which only the demo settings install, so
+  one-click entry cannot be switched on in the pilot.
+- `manage.py seed_demo` erases the database and loads the made-up programme. It
+  refuses to run under any other settings. A scheduled call runs it at 02:00
+  Lagos time.
+- Names, telephone numbers and addresses that a visitor types are discarded
+  before they are saved (`apps/demo/scrub.py`).
+- No message can leave it. There is no gateway key and no broker.
+
+```bash
+cd backend
+export DJANGO_SETTINGS_MODULE=config.settings.demo USE_SQLITE=1
+export FIELD_ENCRYPTION_KEY=$(python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
+python manage.py migrate && python manage.py seed_demo && python manage.py runserver
+cd ../dashboard && VITE_AUTH_MODE=demo npm run dev
+```
+
 ## The mentor mother channel
 
 A mentor mother with a smartphone will use the React Native client, which is
@@ -146,6 +171,11 @@ one configuration this repository refuses to make easy.
 
 ## What is not built
 
+- Text messages from alerts. Each alert rule stores who to notify and which
+  message to send, but nothing reads those fields: the engine raises the alert
+  on screen and stops. Only appointment reminders send a message today. Who
+  receives a message about a positive result, and when, is a protocol decision
+  that must be made before this is wired.
 - The React Native client for mentor mothers (see the channel section above).
 - A live Termii integration test. This is the largest remaining risk. The whole
   causal chain assumes two-way SMS is reliable on the pilot networks, and that
