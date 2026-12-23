@@ -219,6 +219,8 @@ class Builder:
         if seen < self.now:
             sample.result_acknowledged_at = seen
             sample.acknowledged_by = self.supervisor
+            if seen < self.now - timedelta(days=5):
+                sample.caregiver_informed_at = seen + timedelta(hours=30)
         if positive:
             self.linkage(facility, infant, sample, issued, seen)
         return positive
@@ -351,23 +353,44 @@ class Builder:
             )
 
     def worklist(self, home: Facility) -> None:
-        """Give the supervisor's own site something to act on today."""
+        """Give the supervisor's own site work waiting, and recent work done."""
+        # Each infant's latest test only. An infant has one linkage, and a
+        # later negative would contradict the positive written here.
+        latest = {}
+        for sample in self.rows[EidSample]:
+            infant = sample.appointment.infant
+            if infant.facility is home:
+                latest[infant.id] = sample
         mine = [
-            s for s in self.rows[EidSample]
-            if s.appointment.infant.facility is home and s.result == "NEGATIVE"
+            s for s in latest.values()
+            if s.result == "NEGATIVE" and s.result_acknowledged_at
             and s.appointment.infant.outcome == "IN_FOLLOW_UP"
         ]
         mine.sort(key=lambda s: s.result_issued_on, reverse=True)
+
         for sample, hours in zip(mine[:3], (51, 27, 5)):
             entered = self.now - timedelta(hours=hours)
             sample.result, sample.result_entered_at = "POSITIVE", entered
             sample.result_acknowledged_at = sample.acknowledged_by = None
+            sample.caregiver_informed_at = None
             sample.result_issued_on = max(
                 sample.collected_on, timezone.localdate(entered) - timedelta(days=2)
             )
             infant = sample.appointment.infant
             self.new(ArtLinkage, infant=infant, triggering_sample=sample)
             infant.outcome, infant.outcome_recorded_at = "POS_NOT_LINKED", entered
+
+        settled = [
+            s for s in mine[3:]
+            if s.result_issued_on < self.today - timedelta(days=20)
+        ]
+        for sample, hours in zip(settled[:5], (3, 6, 9, 14, 31)):
+            sample.result = "POSITIVE"
+            seen = sample.result_entered_at + timedelta(hours=hours)
+            sample.result_acknowledged_at = seen
+            self.linkage(
+                home, sample.appointment.infant, sample, sample.result_issued_on, seen
+            )
 
     def cached_position(self, home: Facility) -> None:
         """Four homes, one identical position, yesterday: the anomaly job finds it."""

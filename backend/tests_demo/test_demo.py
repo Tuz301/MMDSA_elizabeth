@@ -140,3 +140,20 @@ def test_facility_counts_agree_with_the_records():
     for cell in data["cells"]:
         assert cell.get("linked", 0) <= cell.get("positives", 0)
         assert cell.get("attended", 0) <= cell.get("due", 0)
+
+
+@pytest.mark.parametrize("days_ahead", [1, 9, 40, 67, 130, 366])
+def test_the_nightly_reload_works_on_later_dates(days_ahead, monkeypatch):
+    """The data is rebuilt around today, so a date can break it."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    later = timezone.now() + timedelta(days=days_ahead)
+    monkeypatch.setattr(timezone, "now", lambda: later)
+    call_command("seed_demo", verbosity=0)
+
+    summary = enter_as("FACILITY_SUPERVISOR").get("/api/v1/metrics/summary/").data
+    assert summary["eid_cascade"]["unacknowledged_positives_now"] == 3
+    assert summary["eid_cascade"]["relay_delay_median_hours_positive"] is not None
+    assert summary["art_linkage"]["cohort_size"] > 0
