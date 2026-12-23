@@ -7,153 +7,160 @@
  * you cannot act on from where you see it is a poster, not a dashboard.
  */
 
-import { Link } from "react-router-dom";
+import { Link, useOutletContext } from "react-router-dom";
 
 import { useAlerts, useMetricsSummary } from "../api/hooks";
-import { deadlineLabel, formatHours, formatPercent } from "../lib/format";
+import type { Me, MetricsSummary } from "../api/types";
+import { deadlineLabel, formatDate, formatHours, formatPercent } from "../lib/format";
 import {
+  DataTable,
   Empty,
-  ErrorBanner,
+  Loading,
+  LoadProblem,
   SeverityPill,
   StatusPill,
-  TruncationNote,
 } from "../components/ui";
 
 const VERDICT_WORDS: Record<string, string> = {
   OUT_OF_RANGE: "out of range",
-  LOW_ACCURACY: "imprecise fix",
+  LOW_ACCURACY: "imprecise",
   NO_FIX: "no position",
-  NO_REFERENCE: "no household point on record",
+  NO_REFERENCE: "no household point",
 };
 
-export function OverviewPage() {
-  const summary = useMetricsSummary();
-  const alerts = useAlerts({ status__in: "OPEN,ESCALATED" });
+const SHOWN_ALERTS = 8;
+/** Above this share of failed messages the reminder loop is not working. */
+const SMS_FAILURE_LIMIT_PCT = 5;
 
+export function OverviewPage() {
+  const me = useOutletContext<Me>();
+  const summary = useMetricsSummary();
+  const alerts = useAlerts({ status__in: "OPEN,ESCALATED", limit: String(SHOWN_ALERTS) });
   const s = summary.data;
-  const unacknowledged = s?.eid_cascade.unacknowledged_positives_now ?? 0;
 
   return (
     <>
       <h1>Overview</h1>
       <p className="subtitle">
-        {s ? `Window ${s.window.date_from} to ${s.window.date_to}.` : "Loading…"}
+        {s
+          ? `${formatDate(s.window.date_from)} to ${formatDate(s.window.date_to)}, except the figures marked “now”.`
+          : "The last 90 days."}
       </p>
-      <ErrorBanner error={summary.error} />
-
-      <div className="stat-row">
-        <Link to="/eid" style={{ textDecoration: "none", color: "inherit" }}>
-          <div className={`card stat ${unacknowledged > 0 ? "urgent" : "ok"}`}>
-            <div className="stat-label">Unacknowledged positive results, now</div>
-            <div className="stat-value">{unacknowledged}</div>
-            <div className="stat-note">
-              {unacknowledged > 0
-                ? "Open the EID worklist and acknowledge."
-                : "Every positive result has been seen."}
-            </div>
-          </div>
-        </Link>
-        <div className="card stat">
-          <div className="stat-label">Relay delay, median (positives)</div>
-          <div className="stat-value">
-            {formatHours(s?.eid_cascade.relay_delay_median_hours_positive)}
-          </div>
-          <div className="stat-note">Result entered → acknowledged.</div>
-        </div>
-        <div className="card stat">
-          <div className="stat-label">
-            Linked within {s?.art_linkage.linkage_target_days ?? 14} days
-          </div>
-          <div className="stat-value">
-            {formatPercent(s?.art_linkage.pct_linked_within_target)}
-          </div>
-          <div className="stat-note">
-            Cohort of {s?.art_linkage.cohort_size ?? 0}
-            {s && s.art_linkage.linkages_missing_issue_date > 0
-              ? ` · ${s.art_linkage.linkages_missing_issue_date} missing a lab issue date`
-              : ""}
-          </div>
-        </div>
-        <div
-          className={`card stat ${(s?.alerts.past_deadline_now ?? 0) > 0 ? "warn" : ""}`}
-        >
-          <div className="stat-label">Alerts past their deadline, now</div>
-          <div className="stat-value">{s?.alerts.past_deadline_now ?? "—"}</div>
-          <div className="stat-note">
-            SLA compliance {formatPercent(s?.alerts.sla_compliance_pct)} of{" "}
-            {s?.alerts.raised ?? 0} raised.
-          </div>
-        </div>
-        <div className="card stat">
-          <div className="stat-label">Home visits location-verified</div>
-          <div className="stat-value">
-            {formatPercent(s?.location_verification.verified_pct)}
-          </div>
-          <div className="stat-note">
-            Target {s?.location_verification.target_pct ?? 85}% ·{" "}
-            {s?.location_verification.visits ?? 0} visits.
-            {/* The breakdown, because a bare percentage invites reading an
-                unverified visit as misconduct when most are honest failures. */}
-            {s &&
-              Object.entries(s.location_verification.verdicts)
-                .filter(([verdict]) => verdict !== "VERIFIED")
-                .map(([verdict, count]) => (
-                  <div key={verdict}>
-                    {count} {VERDICT_WORDS[verdict] ?? verdict.toLowerCase()}
-                  </div>
-                ))}
-          </div>
-        </div>
-        <div
-          className={`card stat ${(s?.sms.delivery_failure_pct ?? 0) > 5 ? "warn" : ""}`}
-        >
-          <div className="stat-label">SMS delivery failure</div>
-          <div className="stat-value">{formatPercent(s?.sms.delivery_failure_pct)}</div>
-          <div className="stat-note">
-            {s?.sms.dispatch_attempted ?? 0} dispatched
-            {s && s.sms.blocked_by_privacy_guard > 0
-              ? ` · ${s.sms.blocked_by_privacy_guard} blocked by the privacy guard`
-              : ""}
-          </div>
-        </div>
-      </div>
-
-      <h2>Open alerts</h2>
-      <ErrorBanner error={alerts.error} />
-      {!alerts.data ? (
-        <p className="subtitle">Loading alerts…</p>
-      ) : alerts.data.results.length === 0 ? (
-        <Empty>No open alerts. The registers are quiet.</Empty>
+      <LoadProblem query={summary} />
+      {/* No figure without data behind it. A zero here means that somebody has
+          seen every positive result, and only the server can say that. */}
+      {s ? (
+        <KeyFigures s={s} clinical={me.may_enter_clinical_data} />
       ) : (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Severity</th>
-                <th>What</th>
-                <th>Deadline</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {alerts.data.results.slice(0, 8).map((alert) => (
-                <tr key={alert.id} className={alert.is_past_deadline ? "row-urgent" : ""}>
-                  <td><SeverityPill severity={alert.severity} /></td>
-                  <td>
-                    <Link to="/alerts">{alert.title}</Link>
-                  </td>
-                  <td>{deadlineLabel(alert.acknowledge_by)}</td>
-                  <td><StatusPill value={alert.status} /></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <TruncationNote
-            shown={Math.min(8, alerts.data.results.length)}
-            total={alerts.data.count}
-          />
-        </div>
+        !summary.error && <Loading rows={2} what="key figures" />
       )}
+
+      <h2>Open alerts, now</h2>
+      <LoadProblem query={alerts} />
+      {!alerts.data ? (
+        !alerts.error && <Loading what="alerts" />
+      ) : alerts.data.results.length === 0 ? (
+        <Empty>No open alerts.</Empty>
+      ) : (
+        <>
+          <DataTable
+            label="Open alerts"
+            rows={alerts.data.results}
+            isUrgent={(alert) => alert.is_past_deadline}
+            columns={[
+              { head: "Severity", cell: (alert) => <SeverityPill severity={alert.severity} /> },
+              { head: "What", cell: (alert) => <strong>{alert.title}</strong> },
+              { head: "Deadline", nowrap: true, cell: (alert) => deadlineLabel(alert.acknowledge_by) },
+              { head: "Status", cell: (alert) => <StatusPill value={alert.status} /> },
+            ]}
+          />
+          <p className="more">
+            <Link to="/alerts">
+              {alerts.data.count > SHOWN_ALERTS
+                ? `See all ${alerts.data.count.toLocaleString("en-NG")} open alerts`
+                : "Go to alerts"}
+            </Link>
+          </p>
+        </>
+      )}
+    </>
+  );
+}
+
+function KeyFigures({ s, clinical }: { s: MetricsSummary; clinical: boolean }) {
+  const waiting = s.eid_cascade.unacknowledged_positives_now;
+  const linked = s.art_linkage.pct_linked_within_target;
+  const { verified_pct: verified, target_pct: target } = s.location_verification;
+  const smsFailure = s.sms.delivery_failure_pct;
+  const unverified = Object.entries(s.location_verification.verdicts)
+    .filter(([verdict]) => verdict !== "VERIFIED")
+    .map(([verdict, count]) => `${count} ${VERDICT_WORDS[verdict] ?? verdict.toLowerCase()}`)
+    .join(", ");
+
+  return (
+    <>
+      <div className="stat-row">
+        <section className={`card stat lead ${waiting > 0 ? "urgent" : "ok"}`}>
+          <h3 className="stat-label">Positive results nobody has acknowledged, now</h3>
+          <div className="stat-value">{waiting}</div>
+          <div className="stat-note">
+            {waiting === 0 ? (
+              "Every positive result has been seen."
+            ) : clinical ? (
+              <Link to="/eid">Open the worklist and acknowledge</Link>
+            ) : (
+              "The facility supervisor acknowledges these."
+            )}
+          </div>
+        </section>
+        <section className="card stat">
+          <h3 className="stat-label">Median relay delay, positive results</h3>
+          <div className="stat-value">
+            {formatHours(s.eid_cascade.relay_delay_median_hours_positive)}
+          </div>
+          <div className="stat-note">From result entered to acknowledged.</div>
+        </section>
+        <section className="card stat">
+          <h3 className="stat-label">
+            On treatment within {s.art_linkage.linkage_target_days} days
+          </h3>
+          <div className="stat-value">{formatPercent(linked)}</div>
+          <div className="stat-note">
+            Of {s.art_linkage.cohort_size} positive infants
+            {s.art_linkage.linkages_missing_issue_date > 0 &&
+              `. ${s.art_linkage.linkages_missing_issue_date} more have no laboratory date`}
+          </div>
+        </section>
+        <section className={`card stat ${s.alerts.past_deadline_now > 0 ? "warn" : ""}`}>
+          <h3 className="stat-label">Alerts past their deadline, now</h3>
+          <div className="stat-value">{s.alerts.past_deadline_now}</div>
+          <div className="stat-note">
+            {formatPercent(s.alerts.sla_compliance_pct)} of {s.alerts.due} due alerts were
+            acknowledged in time.
+          </div>
+        </section>
+        <section className={`card stat ${verified !== null && verified < target ? "warn" : ""}`}>
+          <h3 className="stat-label">Home visits with a verified location</h3>
+          <div className="stat-value">{formatPercent(verified)}</div>
+          <div className="stat-note">
+            {verified !== null && verified < target ? "Below" : "Target"} {target}%
+            {verified !== null && verified < target && " target"}, of{" "}
+            {s.location_verification.visits} visits.
+          </div>
+        </section>
+      </div>
+      {/* The reasons, because a bare percentage invites reading an unverified
+          visit as misconduct when most are honest failures. */}
+      <p className="also">
+        {unverified && <>Unverified visits: {unverified}. </>}
+        {s.sms.dispatch_attempted > 0 && (
+          <span className={(smsFailure ?? 0) > SMS_FAILURE_LIMIT_PCT ? "flag" : ""}>
+            Text messages not delivered: {formatPercent(smsFailure)} of {s.sms.dispatch_attempted}.
+          </span>
+        )}{" "}
+        {s.sms.blocked_by_privacy_guard > 0 &&
+          `The privacy guard blocked ${s.sms.blocked_by_privacy_guard}.`}
+      </p>
     </>
   );
 }

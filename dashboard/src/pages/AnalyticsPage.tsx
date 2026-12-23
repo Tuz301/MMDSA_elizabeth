@@ -14,7 +14,7 @@ import { useMemo, useRef, useState, type PointerEvent, type ReactNode } from "re
 
 import { useFacilityMonths } from "../api/hooks";
 import type { FacilityMonths } from "../api/types";
-import { Empty, ErrorBanner } from "../components/ui";
+import { Empty, Loading, LoadProblem } from "../components/ui";
 import hexes from "../data/lgaHexes.json";
 import {
   betaPrior, binomialLimit, fitMonthlyCounts, overdispersion, shrink,
@@ -41,13 +41,13 @@ const monthLabel = (month: string) =>
 const zero = () => Object.fromEntries(COUNTS.map((name) => [name, 0])) as Record<Counts, number>;
 
 export function AnalyticsPage() {
-  const { data, error } = useFacilityMonths();
+  const query = useFacilityMonths();
   return (
     <>
       <h1>Analytics</h1>
       <p className="subtitle">Which sites differ by more than chance, over the last 24 complete months.</p>
-      <ErrorBanner error={error} />
-      {data ? <Analysis data={data} /> : !error && <p className="subtitle">Loading…</p>}
+      <LoadProblem query={query} />
+      {query.data ? <Analysis data={query.data} /> : !query.error && <Loading what="analytics" />}
     </>
   );
 }

@@ -171,8 +171,14 @@ def _post_to_termii(msisdn: str, body: str) -> dict:
             return json.loads(response.read().decode())
     except urllib.error.HTTPError as exc:
         raise GatewayError(f"Termii returned HTTP {exc.code}.") from exc
-    except urllib.error.URLError as exc:
-        raise GatewayError(f"Could not reach Termii: {exc.reason}.") from exc
+    except OSError as exc:
+        # URLError, and also the plain TimeoutError that a gateway causes when
+        # it accepts the connection and then sends nothing. That one used to
+        # pass through, and left the message queued for ever: not retried, not
+        # failed, not counted. The first attempt may have been delivered, so a
+        # retry can send a reminder twice. Twice is better than never.
+        reason = getattr(exc, "reason", None) or type(exc).__name__
+        raise GatewayError(f"Could not reach Termii: {reason}.") from exc
     except json.JSONDecodeError as exc:
         raise GatewayError("Termii returned a response that was not JSON.") from exc
 

@@ -21,7 +21,11 @@ const queryClient = new QueryClient({
         return failureCount < 2;
       },
       refetchOnWindowFocus: true,
+      // Fail, and say so. The default waits in silence until the connection
+      // returns, and the screen looks current while it is not.
+      networkMode: "always",
     },
+    mutations: { networkMode: "always" },
   },
 });
 

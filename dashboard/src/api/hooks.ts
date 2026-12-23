@@ -67,7 +67,7 @@ export function useAlerts(filters: Record<string, string | undefined>) {
   return useQuery({
     queryKey: ["alerts", filters],
     queryFn: () =>
-      api.get<Paginated<Alert>>(`/api/v1/alerts/${query({ limit: 100, ...filters })}`),
+      api.get<Paginated<Alert>>(`/api/v1/alerts/${query({ ...filters })}`),
     refetchInterval: WORKLIST_REFRESH_MS,
   });
 }
@@ -80,6 +80,7 @@ function useInvalidator(keys: string[][]) {
 export function useAcknowledgeAlert() {
   const invalidate = useInvalidator([["alerts"], ["metrics-summary"]]);
   return useMutation({
+    meta: { done: "Alert acknowledged." },
     mutationFn: (id: string) => api.post<Alert>(`/api/v1/alerts/${id}/acknowledge/`),
     onSuccess: invalidate,
   });
@@ -88,6 +89,7 @@ export function useAcknowledgeAlert() {
 export function useResolveAlert() {
   const invalidate = useInvalidator([["alerts"], ["metrics-summary"]]);
   return useMutation({
+    meta: { done: "Alert resolved." },
     mutationFn: ({ id, note }: { id: string; note: string }) =>
       api.post<Alert>(`/api/v1/alerts/${id}/resolve/`, { note }),
     onSuccess: invalidate,
@@ -102,7 +104,7 @@ export function useSamples(filters: Record<string, string | undefined>) {
   return useQuery({
     queryKey: ["samples", filters],
     queryFn: () =>
-      api.get<Paginated<EidSample>>(`/api/v1/eid/samples/${query({ limit: 100, ...filters })}`),
+      api.get<Paginated<EidSample>>(`/api/v1/eid/samples/${query({ ...filters })}`),
     refetchInterval: WORKLIST_REFRESH_MS,
   });
 }
@@ -112,7 +114,7 @@ export function useAppointments(filters: Record<string, string | undefined>) {
     queryKey: ["appointments", filters],
     queryFn: () =>
       api.get<Paginated<EidAppointment>>(
-        `/api/v1/eid/appointments/${query({ limit: 100, ...filters })}`,
+        `/api/v1/eid/appointments/${query({ ...filters })}`,
       ),
     refetchInterval: WORKLIST_REFRESH_MS,
   });
@@ -122,7 +124,7 @@ export function useLinkages(filters: Record<string, string | undefined>) {
   return useQuery({
     queryKey: ["linkages", filters],
     queryFn: () =>
-      api.get<Paginated<ArtLinkage>>(`/api/v1/eid/linkages/${query({ limit: 100, ...filters })}`),
+      api.get<Paginated<ArtLinkage>>(`/api/v1/eid/linkages/${query({ ...filters })}`),
     refetchInterval: WORKLIST_REFRESH_MS,
   });
 }
@@ -130,6 +132,7 @@ export function useLinkages(filters: Record<string, string | undefined>) {
 export function useRegisterSample() {
   const invalidate = useInvalidator(EID_KEYS);
   return useMutation({
+    meta: { done: "Sample recorded. The appointment is marked attended." },
     mutationFn: (body: {
       appointment: string;
       sample_identifier: string;
@@ -144,6 +147,7 @@ export function useRegisterSample() {
 export function useEnterResult() {
   const invalidate = useInvalidator(EID_KEYS);
   return useMutation({
+    meta: { done: "Result saved. It now needs acknowledgement." },
     mutationFn: ({
       id,
       ...body
@@ -160,6 +164,7 @@ export function useEnterResult() {
 export function useAcknowledgeSample() {
   const invalidate = useInvalidator(EID_KEYS);
   return useMutation({
+    meta: { done: "Result acknowledged. Next: inform the caregiver." },
     mutationFn: (id: string) => api.post<EidSample>(`/api/v1/eid/samples/${id}/acknowledge/`),
     onSuccess: invalidate,
   });
@@ -168,6 +173,7 @@ export function useAcknowledgeSample() {
 export function useCaregiverInformed() {
   const invalidate = useInvalidator(EID_KEYS);
   return useMutation({
+    meta: { done: "Recorded that the caregiver was informed." },
     mutationFn: (id: string) =>
       api.post<EidSample>(`/api/v1/eid/samples/${id}/caregiver-informed/`),
     onSuccess: invalidate,
@@ -177,6 +183,7 @@ export function useCaregiverInformed() {
 export function useUpdateLinkage() {
   const invalidate = useInvalidator(EID_KEYS);
   return useMutation({
+    meta: { done: "Treatment linkage saved." },
     mutationFn: ({ id, ...body }: { id: string } & Partial<ArtLinkage>) =>
       api.patch<ArtLinkage>(`/api/v1/eid/linkages/${id}/`, body),
     onSuccess: invalidate,
@@ -186,6 +193,7 @@ export function useUpdateLinkage() {
 export function useAppointmentAction() {
   const invalidate = useInvalidator(EID_KEYS);
   return useMutation({
+    meta: { done: "Appointment updated." },
     mutationFn: ({
       id,
       action,
@@ -206,7 +214,7 @@ export function useClients(filters: Record<string, string | undefined>) {
     queryKey: ["clients", filters],
     queryFn: () =>
       api.get<Paginated<Client>>(
-        `/api/v1/registry/clients/${query({ limit: 100, ...filters })}`,
+        `/api/v1/registry/clients/${query({ ...filters })}`,
       ),
   });
 }
@@ -216,7 +224,7 @@ export function useInfants(filters: Record<string, string | undefined>) {
     queryKey: ["infants", filters],
     queryFn: () =>
       api.get<Paginated<Infant>>(
-        `/api/v1/registry/infants/${query({ limit: 100, ...filters })}`,
+        `/api/v1/registry/infants/${query({ ...filters })}`,
       ),
   });
 }
@@ -241,6 +249,7 @@ export function useFacilities() {
 export function useEnrolClient() {
   const invalidate = useInvalidator([["clients"]]);
   return useMutation({
+    meta: { done: "Client enrolled." },
     mutationFn: (body: Record<string, unknown>) =>
       api.post<Client>("/api/v1/registry/clients/", body),
     onSuccess: invalidate,
@@ -250,6 +259,7 @@ export function useEnrolClient() {
 export function useRegisterInfant() {
   const invalidate = useInvalidator([["infants"], ["appointments"]]);
   return useMutation({
+    meta: { done: "Infant registered. The testing schedule is created." },
     mutationFn: (body: Record<string, unknown>) =>
       api.post<Infant>("/api/v1/registry/infants/", body),
     onSuccess: invalidate,
@@ -263,7 +273,7 @@ export function useVisits(filters: Record<string, string | undefined>) {
     queryKey: ["visits", filters],
     queryFn: () =>
       api.get<Paginated<HomeVisit>>(
-        `/api/v1/visits/records/${query({ limit: 100, ...filters })}`,
+        `/api/v1/visits/records/${query({ ...filters })}`,
       ),
     refetchInterval: WORKLIST_REFRESH_MS,
   });
@@ -272,6 +282,7 @@ export function useVisits(filters: Record<string, string | undefined>) {
 export function useReviewVisit() {
   const invalidate = useInvalidator([["visits"], ["alerts"], ["metrics-summary"]]);
   return useMutation({
+    meta: { done: "Review saved." },
     mutationFn: ({ id, review_outcome }: { id: string; review_outcome: string }) =>
       api.post<HomeVisit>(`/api/v1/visits/records/${id}/review/`, { review_outcome }),
     onSuccess: invalidate,
@@ -283,7 +294,7 @@ export function useAnomalies(filters: Record<string, string | undefined>) {
     queryKey: ["anomalies", filters],
     queryFn: () =>
       api.get<Paginated<GeospatialAnomaly>>(
-        `/api/v1/visits/anomalies/${query({ limit: 100, ...filters })}`,
+        `/api/v1/visits/anomalies/${query({ ...filters })}`,
       ),
     refetchInterval: WORKLIST_REFRESH_MS,
   });
@@ -292,6 +303,7 @@ export function useAnomalies(filters: Record<string, string | undefined>) {
 export function useAnomalyDisposition() {
   const invalidate = useInvalidator([["anomalies"]]);
   return useMutation({
+    meta: { done: "Review saved." },
     mutationFn: ({
       id,
       disposition,
@@ -309,10 +321,11 @@ export function useAnomalyDisposition() {
   });
 }
 
-export function useSyncBatches() {
+export function useSyncBatches(filters: Record<string, string | undefined>) {
   return useQuery({
-    queryKey: ["sync-batches"],
-    queryFn: () => api.get<Paginated<SyncBatch>>("/api/v1/visits/sync-batches/?limit=50"),
+    queryKey: ["sync-batches", filters],
+    queryFn: () =>
+      api.get<Paginated<SyncBatch>>(`/api/v1/visits/sync-batches/${query(filters)}`),
     refetchInterval: WORKLIST_REFRESH_MS,
   });
 }

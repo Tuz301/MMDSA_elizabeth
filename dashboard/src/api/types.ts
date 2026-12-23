@@ -307,6 +307,8 @@ export interface MetricsSummary {
   };
   alerts: {
     raised: number;
+    /** Acknowledged, or past the deadline. The base of sla_compliance_pct. */
+    due: number;
     sla_compliance_pct: number | null;
     past_deadline_now: number;
   };

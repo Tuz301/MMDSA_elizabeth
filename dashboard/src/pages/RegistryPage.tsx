@@ -22,19 +22,28 @@ import {
   useRegisterInfant,
 } from "../api/hooks";
 import type { Client, Me } from "../api/types";
-import { displayName, formatDate } from "../lib/format";
+import { displayName, formatDate, words } from "../lib/format";
 import {
-  Empty,
+  CodeSearch,
   ErrorBanner,
   FieldError,
+  LoadProblem,
   Modal,
   StatusPill,
-  TruncationNote,
+  Tabs,
+  useListState,
+  useTab,
+  Worklist,
 } from "../components/ui";
+
+const TABS = [
+  ["clients", "Clients"],
+  ["infants", "Infants"],
+] as const;
 
 export function RegistryPage() {
   const me = useOutletContext<Me>();
-  const [tab, setTab] = useState<"clients" | "infants">("clients");
+  const [tab, setTab] = useTab(TABS);
   const [enrolling, setEnrolling] = useState(false);
   const [registering, setRegistering] = useState<Client | null>(null);
 
@@ -47,29 +56,13 @@ export function RegistryPage() {
           : "Your role sees programme codes only. That is by design, not an error."}
       </p>
 
-      <div className="tabs" role="tablist">
-        <button
-          role="tab"
-          aria-selected={tab === "clients"}
-          className={tab === "clients" ? "active" : ""}
-          onClick={() => setTab("clients")}
-        >
-          Clients
-        </button>
-        <button
-          role="tab"
-          aria-selected={tab === "infants"}
-          className={tab === "infants" ? "active" : ""}
-          onClick={() => setTab("infants")}
-        >
-          Infants
-        </button>
-      </div>
-
-      {tab === "clients" && (
-        <ClientsTab onEnrol={() => setEnrolling(true)} onRegisterInfant={setRegistering} />
-      )}
-      {tab === "infants" && <InfantsTab />}
+      <Tabs label="Registry" tabs={TABS} value={tab} onChange={setTab}>
+        {tab === "clients" ? (
+          <ClientsTab onEnrol={() => setEnrolling(true)} onRegisterInfant={setRegistering} />
+        ) : (
+          <InfantsTab />
+        )}
+      </Tabs>
 
       {enrolling && <EnrolClientModal me={me} onClose={() => setEnrolling(false)} />}
       {registering && (
@@ -89,108 +82,82 @@ function ClientsTab({
   onEnrol: () => void;
   onRegisterInfant: (client: Client) => void;
 }) {
-  const clients = useClients({ status: "ACTIVE" });
-  const rows = clients.data?.results ?? [];
+  const list = useListState({ status: "ACTIVE", ordering: "-date_enrolled" });
+  const clients = useClients(list.params);
 
   return (
     <>
-      <ErrorBanner error={clients.error} />
       <div className="toolbar">
-        <button onClick={onEnrol}>Enrol a client…</button>
+        <CodeSearch label="Client code" onSearch={list.setSearch} />
+        <button className="push" onClick={onEnrol}>Enrol a client</button>
       </div>
-      {rows.length === 0 ? (
-        <Empty>No active clients in your scope.</Empty>
-      ) : (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Client</th>
-                <th>Code</th>
-                <th>Stage</th>
-                <th>Expected delivery</th>
-                <th>Enrolled</th>
-                <th>SMS consent</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((client) => (
-                <tr key={client.id}>
-                  <td>{displayName(client, client.client_code)}</td>
-                  <td className="code">{client.client_code}</td>
-                  <td>{client.pregnancy_stage}</td>
-                  <td>{formatDate(client.expected_delivery_date)}</td>
-                  <td>{formatDate(client.date_enrolled)}</td>
-                  <td>{client.sms_contact_permitted ? "yes" : "no"}</td>
-                  <td>
-                    <button className="subtle" onClick={() => onRegisterInfant(client)}>
-                      Register infant…
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <TruncationNote shown={rows.length} total={clients.data?.count} />
-        </div>
-      )}
+      <Worklist
+        label="Active clients"
+        query={clients}
+        list={list}
+        empty="No active clients in your scope."
+        columns={[
+          { head: "Client", cell: (client) => displayName(client, client.client_code) },
+          { head: "Code", code: true, cell: (client) => client.client_code },
+          { head: "Stage", cell: (client) => words(client.pregnancy_stage) },
+          { head: "Expected delivery", nowrap: true, cell: (client) => formatDate(client.expected_delivery_date) },
+          { head: "Enrolled", nowrap: true, cell: (client) => formatDate(client.date_enrolled) },
+          { head: "SMS consent", cell: (client) => (client.sms_contact_permitted ? "Yes" : "No") },
+          {
+            head: "Infant",
+            action: true,
+            cell: (client) => (
+              <button className="secondary" onClick={() => onRegisterInfant(client)}>
+                Register infant
+              </button>
+            ),
+          },
+        ]}
+      />
     </>
   );
 }
 
 function InfantsTab() {
   const [awaitingOnly, setAwaitingOnly] = useState(false);
-  const infants = useInfants(awaitingOnly ? { awaiting_art_linkage: "true" } : {});
-  const rows = infants.data?.results ?? [];
+  const list = useListState({
+    ordering: "-date_of_birth",
+    ...(awaitingOnly && { awaiting_art_linkage: "true" }),
+  });
+  const infants = useInfants(list.params);
 
+  // No red rows here: awaiting linkage from day zero is work in progress, not
+  // a breached deadline. The linkage worklist turns an infant red only past
+  // the target window.
   return (
     <>
-      <ErrorBanner error={infants.error} />
       <div className="toolbar">
-        <label style={{ margin: 0 }}>
+        <CodeSearch label="Infant or mother code" onSearch={list.setSearch} />
+        <label className="check">
           <input
             type="checkbox"
             checked={awaitingOnly}
-            onChange={(event) => setAwaitingOnly(event.target.checked)}
-          />{" "}
-          Awaiting treatment linkage only
+            onChange={(event) => {
+              setAwaitingOnly(event.target.checked);
+              list.setPage(0);
+            }}
+          />
+          Awaiting treatment only
         </label>
       </div>
-      {rows.length === 0 ? (
-        <Empty>
-          {awaitingOnly ? "No infant is awaiting linkage." : "No infants in your scope."}
-        </Empty>
-      ) : (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Baby code</th>
-                <th>Mother</th>
-                <th>Born</th>
-                <th>Age</th>
-                <th>Outcome</th>
-              </tr>
-            </thead>
-            {/* No red rows here: awaiting linkage from day zero is work in
-                progress, not a breached deadline. The linkage worklist reds
-                an infant only past the target window. */}
-            <tbody>
-              {rows.map((infant) => (
-                <tr key={infant.id}>
-                  <td className="code">{infant.baby_code}</td>
-                  <td className="code">{infant.mother}</td>
-                  <td>{formatDate(infant.date_of_birth)}</td>
-                  <td>{infant.age_in_weeks} wk</td>
-                  <td><StatusPill value={infant.outcome} label={infant.outcome.replaceAll("_", " ")} /></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <TruncationNote shown={rows.length} total={infants.data?.count} />
-        </div>
-      )}
+      <Worklist
+        label="Infants"
+        query={infants}
+        list={list}
+        empty={awaitingOnly ? "No infant is awaiting treatment." : "No infants in your scope."}
+        columns={[
+          { head: "Infant", code: true, cell: (infant) => infant.baby_code },
+          { head: "Mother", code: true, cell: (infant) => infant.mother },
+          { head: "Born", nowrap: true, cell: (infant) => formatDate(infant.date_of_birth) },
+          { head: "Age", cell: (infant) => `${infant.age_in_weeks} weeks` },
+          { head: "Outcome", cell: (infant) => <StatusPill value={infant.outcome} /> },
+        ]}
+      />
     </>
   );
 }
@@ -254,6 +221,8 @@ function EnrolClientModal({ me, onClose }: { me: Me; onClose: () => void }) {
         reference is required.
       </p>
       <ErrorBanner error={enrol.error} />
+      <LoadProblem query={mentorMothers} />
+      {!me.facility && <LoadProblem query={facilities} />}
       <form onSubmit={submit}>
         <div className="form-grid">
           {!me.facility && (
@@ -397,6 +366,9 @@ function RegisterInfantModal({
   onClose: () => void;
 }) {
   const register = useRegisterInfant();
+  // One id for this form. If the reply is lost and Register is pressed again,
+  // the server recognises the id and returns the infant it already made.
+  const [id] = useState(() => crypto.randomUUID());
   const [dateOfBirth, setDateOfBirth] = useState("");
   const [sex, setSex] = useState("F");
   const [givenName, setGivenName] = useState("");
@@ -444,6 +416,7 @@ function RegisterInfantModal({
           onClick={() =>
             register.mutate(
               {
+                id,
                 mother: mother.client_code,
                 // Always the mother's facility: the server refuses a
                 // mismatch, and an infant is registered where the mother is

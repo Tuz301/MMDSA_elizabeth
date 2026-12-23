@@ -3,6 +3,11 @@
 How to run, deploy, and fix this system. Written for the engineer on call,
 who may not be the engineer who built it.
 
+> **Known gaps, 23 December 2026.** No model is registered in the Django admin,
+> so the steps below that use the admin do not work yet. Use a Django shell. The
+> `SyncRecordsOlderThan72h` metric is always zero: the server cannot count
+> records it has not received. See `CHECKLIST-AUDIT.md`.
+
 ## Run it locally
 
 ```bash
@@ -13,8 +18,8 @@ DB_PASSWORD=mmdsa-dev DB_SSLMODE=disable ./.venv/bin/python manage.py migrate
 DB_PASSWORD=mmdsa-dev DB_SSLMODE=disable ./.venv/bin/python manage.py seed_geography
 DB_PASSWORD=mmdsa-dev DB_SSLMODE=disable ./.venv/bin/python manage.py seed_programme
 DB_PASSWORD=mmdsa-dev DB_SSLMODE=disable ./.venv/bin/python manage.py runserver
-# Tests use SQLite and need no services:
-USE_SQLITE=1 ./.venv/bin/python -m pytest tests/
+# Test on PostgreSQL, the engine the pilot runs. SQLite hides real faults:
+DB_USER=postgres DB_PASSWORD=mmdsa-dev DB_SSLMODE=disable ./.venv/bin/python -m pytest tests/
 
 cd ../dashboard
 npm install && npm run dev               # proxies /api to localhost:8000
@@ -58,9 +63,10 @@ someone act.
 **`SmsDeliveryFailed` rising.** Check `OutboundMessage` rows with status
 FAILED/EXPIRED and their `last_error`. Termii-side errors (HTTP 4xx from the
 gateway) mean the account or sender ID; carrier DND failures mean the
-number. Failed messages are replayable: re-queue by resetting status to
+number. A gateway that times out can have delivered the first attempt, so a
+retry can send a reminder twice. Failed messages are replayable: re-queue by resetting status to
 QUEUED and calling `send_message.delay(id)` from a shell — dispatch
-re-checks state, so a duplicate send cannot happen.
+re-checks state, so a message already marked as sent is not sent again.
 
 **`SyncRecordsOlderThan72h`.** A handset is holding visit records. Find the
 device in `/api/v1/visits/sync-batches/`, identify the mentor mother through

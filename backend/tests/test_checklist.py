@@ -230,3 +230,19 @@ def test_a_redis_fault_is_a_cache_miss():
     dead = FailOpenRedisCache("redis://127.0.0.1:1/0", {"OPTIONS": {"socket_connect_timeout": 1}})
     dead.set("k", 1)
     assert dead.get("k", "missing") == "missing"
+
+
+def test_a_silent_gateway_is_a_gateway_fault(settings):
+    import socket
+
+    from apps.messaging import gateway
+
+    with socket.socket() as silent:
+        silent.bind(("127.0.0.1", 0))
+        silent.listen(1)
+        settings.TERMII = {
+            **settings.TERMII, "API_KEY": "x", "TIMEOUT_SECONDS": 0.3,
+            "BASE_URL": f"http://127.0.0.1:{silent.getsockname()[1]}",
+        }
+        with pytest.raises(gateway.GatewayError):
+            gateway._post_to_termii("+2348010000000", "text")

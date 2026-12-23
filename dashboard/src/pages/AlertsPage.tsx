@@ -14,19 +14,20 @@ import { useAcknowledgeAlert, useAlerts, useResolveAlert } from "../api/hooks";
 import type { Alert, Me } from "../api/types";
 import { deadlineLabel, formatDateTime } from "../lib/format";
 import {
-  Empty,
+  CodeSearch,
   ErrorBanner,
   Modal,
   SeverityPill,
   StatusPill,
-  TruncationNote,
+  useListState,
+  Worklist,
 } from "../components/ui";
 
 /** Where the thing an alert concerns can be acted on. */
 function subjectRoute(subjectType: string): string | null {
-  if (subjectType.startsWith("eid.") || subjectType === "registry.Infant") {
-    return "/eid";
-  }
+  if (subjectType === "eid.EidAppointment") return "/eid?tab=appointments";
+  if (subjectType === "eid.ArtLinkage") return "/eid?tab=linkages";
+  if (subjectType.startsWith("eid.") || subjectType === "registry.Infant") return "/eid";
   if (subjectType === "visits.HomeVisit") return "/visits";
   return null;
 }
@@ -35,7 +36,7 @@ function subjectRoute(subjectType: string): string | null {
 //: most urgent state an alert can be in — it already missed its deadline
 //: once — and a default that hid it would bury exactly the wrong rows.
 const VIEWS: [string, string, Record<string, string>][] = [
-  ["actionable", "Open & escalated", { status__in: "OPEN,ESCALATED" }],
+  ["actionable", "Open and escalated", { status__in: "OPEN,ESCALATED" }],
   ["acknowledged", "Acknowledged", { status: "ACKNOWLEDGED" }],
   ["resolved", "Resolved", { status: "RESOLVED" }],
   ["all", "All", {}],
@@ -44,13 +45,12 @@ const VIEWS: [string, string, Record<string, string>][] = [
 export function AlertsPage() {
   const me = useOutletContext<Me>();
   const [view, setView] = useState<string>("actionable");
-  const alerts = useAlerts(VIEWS.find(([key]) => key === view)?.[2] ?? {});
+  const list = useListState(VIEWS.find(([key]) => key === view)?.[2] ?? {});
+  const alerts = useAlerts(list.params);
   const acknowledge = useAcknowledgeAlert();
   const resolve = useResolveAlert();
   const [resolving, setResolving] = useState<Alert | null>(null);
   const [note, setNote] = useState("");
-
-  const rows = alerts.data?.results ?? [];
 
   return (
     <>
@@ -59,103 +59,99 @@ export function AlertsPage() {
         Ordered by severity, nearest deadline first. An unanswered alert
         escalates on its own.
       </p>
-      <ErrorBanner error={alerts.error ?? acknowledge.error ?? resolve.error} />
+      <ErrorBanner error={acknowledge.error} />
 
       <div className="toolbar">
-        <label htmlFor="status-filter" style={{ margin: 0 }}>View</label>
-        <select
-          id="status-filter"
-          value={view}
-          onChange={(event) => setView(event.target.value)}
-        >
-          {VIEWS.map(([key, label]) => (
-            <option key={key} value={key}>{label}</option>
-          ))}
-        </select>
+        <div>
+          <label htmlFor="status-filter">Show</label>
+          <select
+            id="status-filter"
+            value={view}
+            onChange={(event) => {
+              setView(event.target.value);
+              list.setPage(0);
+            }}
+          >
+            {VIEWS.map(([key, label]) => (
+              <option key={key} value={key}>{label}</option>
+            ))}
+          </select>
+        </div>
+        <CodeSearch label="Facility or staff code" onSearch={list.setSearch} />
       </div>
 
-      {rows.length === 0 ? (
-        <Empty>Nothing here.</Empty>
-      ) : (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Severity</th>
-                <th>What</th>
-                <th>Assigned</th>
-                <th>Raised</th>
-                <th>Deadline</th>
-                <th>Status</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((alert) => (
-                <tr key={alert.id} className={alert.is_past_deadline ? "row-urgent" : ""}>
-                  <td><SeverityPill severity={alert.severity} /></td>
-                  <td>
-                    {alert.title}
-                    {alert.detail && (
-                      <div style={{ color: "var(--ink-soft)", fontSize: 13 }}>
-                        {alert.detail}
-                      </div>
-                    )}
-                    {subjectRoute(alert.subject_type) && (
-                      <Link
-                        to={subjectRoute(alert.subject_type)!}
-                        style={{ fontSize: 13 }}
-                      >
-                        Open the worklist
-                      </Link>
-                    )}
-                  </td>
-                  <td className="code">{alert.assigned_mentor_mother ?? "—"}</td>
-                  <td>{formatDateTime(alert.raised_at)}</td>
-                  <td>
-                    {["OPEN", "ESCALATED"].includes(alert.status)
-                      ? deadlineLabel(alert.acknowledge_by)
-                      : "—"}
-                  </td>
-                  <td>
-                    <StatusPill value={alert.status} />
-                    {alert.acknowledgement_channel === "SMS" && (
-                      <div style={{ fontSize: 12, color: "var(--ink-soft)" }}>by SMS reply</div>
-                    )}
-                  </td>
-                  <td>
-                    {["OPEN", "ESCALATED"].includes(alert.status) && (
-                      <button
-                        className="subtle"
-                        disabled={acknowledge.isPending}
-                        onClick={() => acknowledge.mutate(alert.id)}
-                      >
-                        Acknowledge
-                      </button>
-                    )}{" "}
-                    {alert.status === "ACKNOWLEDGED" && me.may_enter_clinical_data && (
-                      <button
-                        className="subtle"
-                        onClick={() => {
-                          setNote("");
-                          setResolving(alert);
-                        }}
-                      >
-                        Resolve…
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <TruncationNote shown={rows.length} total={alerts.data?.count} />
-        </div>
-      )}
+      <Worklist
+        label="Alerts"
+        query={alerts}
+        list={list}
+        empty={view === "actionable" ? "No open alerts." : "Nothing in this view."}
+        isUrgent={(alert) => alert.is_past_deadline}
+        columns={[
+          { head: "Severity", cell: (alert) => <SeverityPill severity={alert.severity} /> },
+          {
+            head: "What",
+            cell: (alert) => (
+              <>
+                <strong>{alert.title}</strong>
+                {alert.detail && <div className="detail">{alert.detail}</div>}
+                {me.may_enter_clinical_data && subjectRoute(alert.subject_type) && (
+                  <Link className="detail" to={subjectRoute(alert.subject_type)!}>
+                    Open the worklist
+                  </Link>
+                )}
+              </>
+            ),
+          },
+          { head: "Assigned", code: true, cell: (alert) => alert.assigned_mentor_mother ?? "—" },
+          { head: "Raised", nowrap: true, cell: (alert) => formatDateTime(alert.raised_at) },
+          {
+            head: "Deadline",
+            nowrap: true,
+            cell: (alert) =>
+              ["OPEN", "ESCALATED"].includes(alert.status)
+                ? deadlineLabel(alert.acknowledge_by)
+                : "—",
+          },
+          {
+            head: "Status",
+            cell: (alert) => (
+              <>
+                <StatusPill value={alert.status} />
+                {alert.acknowledgement_channel === "SMS" && (
+                  <div className="detail">by SMS reply</div>
+                )}
+              </>
+            ),
+          },
+          {
+            head: "Action",
+            action: true,
+            cell: (alert) =>
+              ["OPEN", "ESCALATED"].includes(alert.status) ? (
+                <button disabled={acknowledge.isPending} onClick={() => acknowledge.mutate(alert.id)}>
+                  Acknowledge
+                </button>
+              ) : alert.status === "ACKNOWLEDGED" && me.may_enter_clinical_data ? (
+                <button
+                  className="secondary"
+                  onClick={() => {
+                    setNote("");
+                    setResolving(alert);
+                  }}
+                >
+                  Resolve
+                </button>
+              ) : (
+                "—"
+              ),
+          },
+        ]}
+      />
 
       {resolving && (
         <Modal title="Resolve alert" onClose={() => setResolving(null)}>
           <p style={{ marginTop: 0 }}>{resolving.title}</p>
+          <ErrorBanner error={resolve.error} />
           <div className="field">
             <label htmlFor="resolution-note">
               What was done? This is read at the monthly review.

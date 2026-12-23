@@ -34,8 +34,11 @@ export async function cognitoSignIn(
     CognitoUserPool,
   } = await import("amazon-cognito-identity-js");
 
-  const pool = new CognitoUserPool({ UserPoolId: poolId, ClientId: clientId });
-  const user = new CognitoUser({ Username: username, Pool: pool });
+  // The library's default is localStorage, which would leave a refresh token on
+  // a shared computer after the tab is closed.
+  const Storage = window.sessionStorage;
+  const pool = new CognitoUserPool({ UserPoolId: poolId, ClientId: clientId, Storage });
+  const user = new CognitoUser({ Username: username, Pool: pool, Storage });
   const details = new AuthenticationDetails({
     Username: username,
     Password: password,

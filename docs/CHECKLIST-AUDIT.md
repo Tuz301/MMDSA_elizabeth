@@ -1,252 +1,144 @@
-# Systems checklist audit
+# Systems checklist review
 
-Run against "The 2026 Complete Systems Checklist" on 2026-09-13; revalidated
-in full on 2026-09-22 after the deployment mechanism, the Cognito token fix,
-user provisioning, the SMS-only channel mode and the honesty metrics landed. Every item
-gets one of three honest answers: **met** (with where), **deliberate
-deviation** (with why), or **deferred** (with the trigger that will make it
-due). An unmarked box would be a claim nobody checked; there are none here.
+Review of the branch `web-app-demo` against "The 2026 Complete Systems
+Checklist" on 23 December 2026. It replaces the audit of 22 September, which
+recorded 37 items as met. Several of those were not. Each verdict here comes from
+running the code or reading the exact lines, not from an earlier document.
 
-## Part 1 — Data layer
+| Verdict | Items |
+|---|---|
+| Met | 27 |
+| Partly met | 18 |
+| Not met | 5 |
+| Not applicable, with a reason | 6 |
+| Total | 56 |
 
-- **Queue system — met.** SMS dispatch, delivery reconciliation, the alert
-  engine and retention jobs all run in Celery workers off the request cycle
-  (`backend/config/celery.py`, `apps/*/tasks.py`). No request handler sends
-  a message or scans a register.
-- **Caching — deliberate deviation.** Patient-facing reads are not cached.
-  Every list is scoped per role and feeds a clinical decision; a stale
-  "unacknowledged positives" number is worse than a slower one. What is
-  cached: the Cognito JWKS (1 hour), and the dashboard's client-side query
-  cache with explicit invalidation after every mutation. Revisit if p95
-  latency ever matters more than freshness — it does not at pilot scale.
-- **Indexes — met.** Every column the filtersets and the engine query is
-  indexed, including the composite indexes on `(result, result_entered_at)`,
-  `(status, acknowledge_by)`, `(facility, status, severity)` and the sync
-  timestamps. Nothing is indexed speculatively.
-- **Transactions — met.** Result entry (result + infant outcome + linkage),
-  acknowledgement (sample + alert resolution), linkage status (linkage +
-  outcome), visit review (visit + alert), sync push and the geography seed
-  are each one atomic block.
-- **Schema migrations — met.** Every table exists only through versioned
-  Django migrations; `migrate` reproduces the schema from zero, and CI runs
-  it on every push.
-- **Normalization — met.** Fully normalized; the one deliberate
-  denormalization is `Alert.alert_type`/`severity` copied from the rule at
-  raise time, so a later threshold change cannot rewrite the history the
-  evaluation reads.
-- **Soft deletes — met.** Every programme model inherits `SoftDeleteModel`;
-  the API exposes no DELETE at all. Clinical records stay recoverable for
-  the seven-year retention period.
-- **Pub/Sub — deliberate deviation.** One Django service, so in-process
-  events would be ceremony. The decoupling the item exists for is achieved
-  where it matters: the alert engine communicates with the SMS layer only by
-  writing rows that Celery workers pick up, so a Termii outage cannot fail a
-  clinical write.
+"Fixed" means that this review found the fault, corrected it on the branch and
+added a test (`backend/tests/test_checklist.py`,
+`dashboard/src/test/worklist.test.tsx`).
 
-## Part 2 — Reliability
+## Before the pilot can start
 
-- **Retry with exponential backoff — met.** `send_message` retries 3 times
-  with exponential backoff and jitter (60s → ~120s → ~240s), and dispatch
-  re-checks message status first, so a retry cannot double-send. Only
-  idempotent work retries.
-- **Circuit breaker — deferred.** One downstream service (Termii), a retry
-  cap of 3 and a reconciliation job bound the damage; a breaker becomes due
-  if SMS volume grows past pilot scale or a second downstream appears.
-- **Idempotency — met.** Handset-generated UUIDs make sync re-uploads
-  no-ops; the webhook deduplicates on the provider message id; sample and
-  alert acknowledgements are write-once; `build_schedule` and the geography
-  seed are re-runnable.
-- **Graceful degradation — met.** A metrics-publish failure is logged and
-  swallowed; the health endpoint deliberately ignores the database so a DB
-  fault cannot make the load balancer destroy healthy instances; a blocked
-  or failed SMS is recorded, never silently dropped.
-- **Timeouts — met.** Termii calls 15s, Redis health probe 2s, dashboard
-  fetches 20s with a readable failure message, database connections recycled
-  at 60s. CI itself is the ceiling on everything else.
-- **Dead letter queues — met in substance.** A message that exhausts its
-  retries becomes a `FAILED` row — visible in the API and the admin,
-  counted by the `SmsDeliveryFailed` CloudWatch metric the observability
-  stack alarms on, and replayable by re-queueing. The failure is data, not a
-  vanished job.
+Nothing below is deployed. Each item stops the pilot by itself.
 
-## Part 3 — Scale
+1. **Sign-in.** The identity pool requires a second factor. The dashboard has no
+   step for it (`dashboard/src/auth/cognito.ts`), so sign-in stops with an error.
+2. **Server start.** The launch script does not supply `COGNITO_USER_POOL_ID`,
+   `COGNITO_WEB_CLIENT_ID`, `TERMII_WEBHOOK_SECRET`, `REDIS_URL`,
+   `ALLOWED_HOSTS` or `AUDIT_BUCKET`. The application refuses to start.
+3. **Dashboard to API.** CloudFront has no `/api` route, and the API permits no
+   other address. If you add the route, set `TRUSTED_PROXIES=2`, and replace the
+   403 and 404 rules, which would change API errors into the dashboard page.
+4. **Alerts do not send texts.** `send_sms`, `notify_supervisor` and
+   `sms_template_key` exist on a rule, but no code reads them.
+5. **Logs stay on the server.** The CloudWatch agent is installed and has no
+   configuration.
+6. **Error tracking.** None.
 
-- **Rate limiting — met.** Scoped throttles on sync (120/h), auth (20/h) and
-  the webhook (600/h, with a regression test proving the limit actually
-  fires), a 1000/h per-user ceiling on everything else, and the WAF on the
-  ALB in front of it all.
-- **Stateless design — met.** JWT bearer auth, no server-side session for
-  API clients, S3 for objects, configuration entirely from the environment.
-  Any instance can serve any request.
-- **Horizontal scaling / load balancing — met.** EC2 Auto Scaling group
-  behind an ALB (`infra/lib/app-stack.ts`); one instance failing is absorbed.
-- **Async heavy work — met.** Nothing in the request cycle takes seconds;
-  everything slow is Celery's.
-- **Connection pooling — met for this scale.** Persistent connections
-  (`CONN_MAX_AGE=60`) across requests. PgBouncer is the known next step if
-  the scale-up phase multiplies workers.
+## All items
 
-## Part 4 — Security and auth
+### 1. Data layer
 
-- **Authentication — met, and now tested.** AWS Cognito holds credentials;
-  the API verifies signature and issuer against the JWKS, then verifies the
-  client binding by token kind — aud on an ID token, client_id on an access
-  token, because Cognito access tokens carry no aud and checking aud alone
-  rejects exactly the token the dashboard sends. Fail-closed when no client
-  is configured. Ten tests sign realistically shaped tokens with a local RSA
-  key and walk both kinds plus every rejection path, so the one door real
-  traffic uses is no longer the one door nothing exercises. Users are
-  matched on the immutable Cognito subject and provisioned by
-  `manage.py provision_user`, which creates the Cognito account and the
-  Django row as one act.
-- **Authorization — met, with one deliberate deviation.** Every request
-  passes a role check and a row-scope check, and both must pass. Deviation:
-  an out-of-scope row returns **404, not 403**. In a system where row
-  existence is itself sensitive ("is this phone number enrolled in an HIV
-  programme"), a 403 is an existence oracle. A test pins this choice.
-- **Input validation — met.** DRF serializers validate everything
-  server-side; the ORM parameterizes everything; the privacy guard validates
-  even our own outbound text.
-- **Secrets — met.** Environment variables locally, Secrets Manager in the
-  pilot, fail-fast on placeholders, `.gitignore` covers env files and keys,
-  and the tree was scanned before first push.
-- **HTTPS — met in code, gated at go-live.** Prod settings force SSL
-  redirect, HSTS with preload, secure cookies. The TLS certificate ARN is a
-  documented go-live blocker and the CDK warns loudly while it is absent.
-- **Data privacy — met.** NDPR/NDPA posture: identifiers encrypted at rest
-  and role-gated in every response, Baby Code rule enforced on every
-  outbound SMS, consent gating on enrolment, identifier reads audited,
-  seven-year retention with soft deletes, msisdns never serialized.
+| Item | Verdict | Evidence |
+|---|---|---|
+| 1.1 Queue system | Partly | Celery sends messages outside the request. But only appointment reminders enter the queue. No alert creates a text. |
+| 1.2 Caching | Met | By decision, the server does not cache clinical lists. The dashboard keeps results in memory and clears them when the user changes. |
+| 1.3 Indexes | Met | Query plans on PostgreSQL use an index for the EID, alert and appointment worklists. The handset download sorts visits without one, which is acceptable at pilot size. |
+| 1.4 Transactions | Met | Fixed. Two people could acknowledge one result at the same moment, and both times were written. The row is now locked. |
+| 1.5 Schema and migrations | Met | No difference between models and migrations. The build runs the migrations. |
+| 1.6 Normalization | Met | One deliberate copy: an alert keeps the severity its rule had when it was raised. |
+| 1.7 Soft deletes | Partly | The models support it. But no screen can delete or restore a record, because no model is registered in the Django admin. |
+| 1.8 Pub/sub | N/A | One service. Not necessary at this size. |
 
-## Part 5 — Observability
+### 2. Reliability
 
-- **Structured logging — met.** JSON logs to stdout; no log line may carry a
-  name, number or message body, and a test greps the captured logs to prove
-  it.
-- **Metrics and dashboards — met.** Thirteen programme metrics published to
-  CloudWatch; the observability stack builds the dashboard and alarms.
-- **Alerting — met.** CloudWatch alarms on the metrics that matter
-  (unacknowledged positives at 48h, delivery failures, sync backlog); the
-  in-app alert engine is itself the clinical alerting layer, with
-  escalation.
-- **Distributed tracing — deferred.** One service; the audit middleware
-  already stamps every request with actor, path and outcome. Tracing becomes
-  due when a second service appears.
-- **Error tracking — deferred.** CloudWatch logs plus alarms cover the
-  pilot. Wiring Sentry is a one-setting change (`sentry-sdk` DSN via env)
-  recommended before scale-up; not added now because a dependency without
-  its DSN is dead weight.
+| Item | Verdict | Evidence |
+|---|---|---|
+| 2.1 Retry with backoff | Met | Fixed. If the SMS gateway accepted the call and then sent nothing, the message stayed queued for ever. It is now retried and counted. |
+| 2.2 Circuit breaker | Not met | None. Acceptable for the pilot: one outside service and three attempts. |
+| 2.3 Idempotency | Met | Fixed. A repeated infant registration created two infants and two test schedules. It now returns the first infant. |
+| 2.4 Graceful degradation | Met | Fixed. When the server failed, the overview showed a green 0 and "Every positive result has been seen". It now shows the fault. A Redis fault no longer stops requests. |
+| 2.5 Timeouts | Partly | Added for database connection, database query (pilot), sign-in keys and cache. Background jobs have no time limit. |
+| 2.6 Dead letter queue | Partly | A failed message stays as a FAILED row and an alarm exists. Replay needs a developer at a shell. Other failed jobs leave only a log line. |
 
-## Part 6 — Deployment and operations
+### 3. Scale
 
-- **Feature flags — met where flags carry risk.** Alert rules are data:
-  every rule can be disabled instantly (`is_enabled`) and every threshold
-  tuned without a deploy, which is precisely the runtime control this system
-  needs. A general flag framework is YAGNI until there is a second consumer.
-- **CI/CD — met (CI, verified running on GitHub), deliberate (CD).**
-  `.github/workflows/ci.yml` runs the backend suite + lint + schema check,
-  the dashboard type-check + tests + build, and a CDK synth on every push,
-  and has executed green on the GitHub repository. Deployment to the pilot
-  is a deliberate operator act with a real mechanism: an image in ECR, a
-  release pointer in SSM, and `scripts/deploy-app.sh` to build, push, move
-  the pointer and refresh the fleet. Automatic deploys to an environment
-  holding HIV patient data still wait on change-control sign-off, by
-  choice.
-- **Safe deploys and rollback — met.** CloudFormation rolls back a failed
-  stack update automatically; the ASG refreshes instances rolling, half the
-  fleet healthy at all times; and application rollback is moving the SSM
-  release pointer back to the previous tag and refreshing — the old image is
-  still in the repository. Under five minutes, no rebuild.
-- **Environment parity — met.** `docker-compose.yml` gives development the
-  same PostgreSQL 16 and Redis 7 the pilot runs. SQLite remains what the
-  README says it is: for checks and tests only.
-- **12-factor — met.** Config from env, stateless processes, logs to stdout,
-  backing services swappable by URL, dev–prod parity above.
+| Item | Verdict | Evidence |
+|---|---|---|
+| 3.1 Rate limiting | Partly | Fixed: the handset limit did not apply at all, and a false address header escaped the webhook limit. The "auth" limit is still used by no page. |
+| 3.2 Stateless design | Met | Tokens, not server sessions. Rate counts now go to Redis in the pilot. |
+| 3.3 Scaling | Partly | A scaling group is defined in code. It has never been deployed. |
+| 3.4 Load balancing | Partly | Fixed: the health check got status 400 or 301, so every server would have been marked unhealthy. Not yet proved on AWS. |
+| 3.5 Async heavy work | Met | The slowest local page took 0.13 s before the audit writes were batched. No request sends a message. |
+| 3.6 Connection pooling | Met | Connections are reused. The demonstration uses a pooler. |
 
-## Part 7 — Code quality and architecture
+### 4. Security
 
-- **Separation of concerns — met.** Models hold domain rules, serializers
-  hold validation, viewsets hold transitions, the engine holds alert logic,
-  the gateway is the single point that touches the outside world, and the
-  scoping layer is the single point that answers "which rows".
-- **DRY — met.** One scoping function, one identifier gate, one pagination
-  class, one error normalizer in the dashboard, one throttle definition.
-- **SOLID / single responsibility — met.** See the file layout; each module
-  states its one job in its docstring.
-- **YAGNI — met, and enforced twice above** (no speculative caching, no flag
-  framework, no tracing stack for one service).
-- **Dependency injection — met where it earns its keep.** Settings inject
-  every backing service; tests swap the encryption key, webhook secret,
-  throttle rates and programme thresholds through fixtures without touching
-  code.
-- **Automated tests — met.** 145 backend tests (unit through API
-  integration, including the Cognito token path with locally signed RSA
-  tokens) plus dashboard tests; the suite runs in seconds, on every push,
-  and every review finding is pinned by a named regression test.
-- **Version control discipline — met.** Small commits, each message saying
-  why; adversarial review before merge; the history reads as a narrative.
+| Item | Verdict | Evidence |
+|---|---|---|
+| 4.1 Authentication | Not met | The pilot sign-in requires a second factor, and the dashboard cannot ask for one. Nobody can sign in. There is no token refresh, so work stops after 30 minutes. Sign-out does not revoke the token. |
+| 4.2 Authorization | Met | All five roles were tested. A record outside the scope returns 404, not 403, so that nobody can learn that it exists. |
+| 4.3 Input validation | Met | Fixed. One malformed record blocked a handset upload for ever. It is now rejected alone. |
+| 4.4 Secrets | Met | No secret was found in the full public history. Settings refuse placeholder values. |
+| 4.5 HTTPS | Partly | On for the demonstration. The pilot has no certificate yet. |
+| 4.6 Privacy | Partly | Names are encrypted and each read is audited. But the 7-year retention job only simulates, no erasure procedure exists, and the default SMS sender name contains PMTCT. |
 
-## Part 8 — Networking and infrastructure
+### 5. Observability
 
-- **DNS/HTTP fundamentals — met.** Correct verbs, correct codes (201/400/
-  401/403/404/409/429), explicit health vs readiness endpoints for the load
-  balancer and the pipeline respectively.
-- **CDN — met.** The dashboard ships to a private, encrypted bucket behind
-  CloudFront with Origin Access Control, HTTPS on the default certificate,
-  SPA routing, immutable caching for hashed assets and no-cache for
-  index.html (`scripts/deploy-dashboard.sh`). A custom domain remains a
-  go-live option; its certificate must live in us-east-1, recorded in
-  `infra/lib/README-region-constraints.md`.
-- **API design — met.** Nouns, `/api/v1/` from day one, pagination
-  everywhere, one error shape, authenticated OpenAPI schema with zero
-  generation warnings.
-- **Webhooks over polling — met.** Termii pushes; we verify HMAC-SHA512 over
-  the raw body, fail closed, and deduplicate. The one poll that exists
-  (delivery reconciliation) is the safety net for missed webhooks, not the
-  mechanism.
-- **Serverless/edge — considered and declined.** Celery workers are
-  long-running by design; the ALB+ASG shape fits an app with a worker fleet
-  and a relational core.
+| Item | Verdict | Evidence |
+|---|---|---|
+| 5.1 Structured logs | Partly | Fixed: an error did not produce valid JSON. Lines now hold request and user identifiers. But no AWS setting sends the logs off the server. |
+| 5.2 Metrics | Partly | Request time and status are now logged. The metric for hours from result to action is never sent. |
+| 5.3 Alerting | Partly | The 48-hour alarm for positive results is sound. The handset backlog alarm can never fire, because its count is always zero. |
+| 5.4 Tracing | Not met | Acceptable for one service. Each reply now carries a request identifier. |
+| 5.5 Error tracking | Not met | None. The checklist requires it before the first real users. |
 
-## Part 9 — AI infrastructure
+### 6. Deployment
 
-- **All four items — deliberately not applicable.** The alert engine is
-  deterministic by design: if a model decided which alerts to raise, a
-  change in linkage outcomes could not be attributed to the intervention and
-  the pilot evaluation would prove nothing. Predictive scoring is explicitly
-  scoped for the phase after the pilot, when this baseline exists to compare
-  against. That reasoning lives in `apps/alerts/models.py`.
+| Item | Verdict | Evidence |
+|---|---|---|
+| 6.1 Feature flags | Met | Alert rules can be switched off and changed without a release. |
+| 6.2 CI/CD | Met | GitHub runs all checks on each push. Release to the pilot is manual by decision. |
+| 6.3 Rollback | Partly | The procedure is written. Nobody has tried it. |
+| 6.4 Environment parity | Met | On the branch only. The checks on main still use SQLite, which hid a crash that PostgreSQL shows. |
+| 6.5 12-factor | Met | Configuration comes from the environment. |
 
-## Part 10 — Cost and operations
+### 7. Code quality
 
-- **Cost engineering — partially met, action noted.** Pilot-sized instances,
-  no per-request API Gateway charge (the ALB decision), metrics batched.
-  Action for the operator: set an AWS billing alarm at deploy time — noted
-  in the runbook.
-- **Multi-tenancy — met.** The scoping layer is tenant isolation in the
-  shared-table model: every query filters by the caller's scope, the default
-  is zero rows, and the write path is scoped too. The missing-WHERE-clause
-  failure mode the checklist warns about is exactly what `SCOPE_PATHS`
-  deny-by-default was built to prevent.
-- **Incident response — met for pilot scale.** `docs/RUNBOOK.md`: detection
-  (alarms), ownership, mitigation steps per failure class, and the rule that
-  every incident gets a blameless note.
-- **Documentation — met.** README (what and why), this audit, the runbook,
-  the authenticated OpenAPI viewer, and module docstrings that state the
-  reasoning a reviewer needs. A new engineer runs the whole stack locally
-  from the README in under an hour.
+| Item | Verdict | Evidence |
+|---|---|---|
+| 7.1 Separation of concerns | Met | Scope, privacy, alert rules and messaging each have one place. |
+| 7.2 DRY | Met | Eight list tables in the dashboard now share one component. |
+| 7.3 SOLID | Met | By reading. No fault found. |
+| 7.4 YAGNI | Met | No speculative service found. |
+| 7.5 Dependency injection | Met | Settings supply each outside service, and the tests replace them. |
+| 7.6 Testing | Partly | 160 server tests and 26 dashboard tests. No automatic end-to-end test runs in CI. |
+| 7.7 Version control | Partly | Clear commits. But work went straight to main with no review by a second person. |
 
-## The scoreboard
+### 8. Network
 
-Met: 37 · Deliberate deviation or N/A with recorded reasoning: 8 ·
-Deferred with a named trigger: 4 (circuit breaker, tracing, Sentry,
-PgBouncer). Nothing unanswered.
+| Item | Verdict | Evidence |
+|---|---|---|
+| 8.1 DNS and HTTP | Met | Correct verbs and status codes. |
+| 8.2 CDN | Partly | The pilot dashboard has no route to the API, and the API permits no other address. Each request would be blocked. |
+| 8.3 API design | Met | Versioned, paged, one error form. Search by code was added. |
+| 8.4 Webhooks | Met | Signature is checked, and a repeated call has no effect. |
+| 8.5 Serverless and edge | N/A | Considered and declined for the pilot. The demonstration uses it. |
 
-Revalidated 2026-09-22: 145 backend tests, 7 dashboard tests, lint clean,
-OpenAPI schema generation clean, all four stacks synthesize with exactly the
-two intentional go-live warnings (TLS certificate, alarm address). The two
-previously missing infrastructure documents (`infra/README.md`,
-`infra/lib/README-region-constraints.md`) now exist; the celery beat
-scheduler is a fleet-wide singleton behind a Redis lease; the evaluation
-summary reports entry lag and the acknowledgement channel split, so the
-headline relay number can no longer flatter itself.
+### 9. AI
+
+| Item | Verdict | Evidence |
+|---|---|---|
+| 9.1 AI as infrastructure | N/A | The alert engine uses fixed rules by design, so that the evaluation can attribute the effect. |
+| 9.2 RAG | N/A | No AI component. |
+| 9.3 Vector database | N/A | No AI component. |
+| 9.4 AI observability | N/A | No AI component. |
+
+### 10. Cost and operations
+
+| Item | Verdict | Evidence |
+|---|---|---|
+| 10.1 Cost | Not met | No budget alarm, no cost for each site, and no estimate for growth. |
+| 10.2 Multi-tenancy | Met | Each query is limited to the user's area. The default is no rows. |
+| 10.3 Incident response | Partly | A runbook exists. It names no owner and has no status page. |
+| 10.4 Documentation | Partly | Three procedures in the runbook use the Django admin, which is empty. No record of architecture decisions. |

@@ -38,6 +38,56 @@ export function formatDateTime(value: string | null | undefined): string {
   }).format(new Date(value));
 }
 
+/** 14:05, in Lagos, from a millisecond timestamp. */
+export function formatTime(value: number): string {
+  return new Intl.DateTimeFormat("en-NG", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: LAGOS,
+  }).format(new Date(value));
+}
+
+const WORDS: Record<string, string> = {
+  LTFU: "Lost to follow-up",
+  NEG_DISCHARGED: "HIV negative, discharged",
+  POS_ON_ART: "HIV positive, on treatment",
+  POS_NOT_LINKED: "HIV positive, not yet on treatment",
+  MISSED_APPT: "Missed appointment",
+  EID_REMINDER: "Test reminder",
+  ART_LINKAGE: "Treatment linkage",
+  ABSENT: "Client absent",
+  MOVED: "Household moved",
+  NO_FIX: "No position",
+  NO_REFERENCE: "No household point",
+  LOW_ACCURACY: "Imprecise position",
+  ANC: "Antenatal",
+  PNC: "Postnatal",
+  LABOUR: "In labour",
+  NONE: "Not pregnant",
+  WEEK_6: "6 weeks",
+  MONTH_9: "9 months",
+  MONTH_18: "18 months",
+  UNSCHEDULED: "Repeat test",
+};
+
+/** A server value in words a supervisor uses: OUT_OF_RANGE → Out of range. */
+export function words(value: string): string {
+  const plain = value.replaceAll("_", " ").toLowerCase();
+  return WORDS[value] ?? plain.charAt(0).toUpperCase() + plain.slice(1);
+}
+
+/**
+ * The term, if it can be a programme code, and otherwise nothing.
+ *
+ * Client, staff and sample codes hold a digit. An infant code can be eight
+ * letters, always from B and never with I or O.
+ */
+export function asCode(term: string): string {
+  const trimmed = term.trim();
+  return /\d/.test(trimmed) || /^B[A-HJ-NP-Z2-9]{7}$/i.test(trimmed) ? trimmed : "";
+}
+
 /** "3 h left" / "5 h overdue" against a deadline, for the alert list. */
 export function deadlineLabel(acknowledgeBy: string, now: Date = new Date()): string {
   const deltaHours = (new Date(acknowledgeBy).getTime() - now.getTime()) / 3_600_000;
