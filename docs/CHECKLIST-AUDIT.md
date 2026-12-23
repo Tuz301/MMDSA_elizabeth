@@ -29,7 +29,7 @@ Nothing below is deployed. Each item stops the pilot by itself.
 3. **Dashboard to API.** CloudFront has no `/api` route, and the API permits no
    other address. If you add the route, set `TRUSTED_PROXIES=2`, and replace the
    403 and 404 rules, which would change API errors into the dashboard page.
-4. **Alerts do not send texts.** `send_sms`, `notify_supervisor` and
+4. **Alerts do not send texts.** `send_sms`, the three `notify_` fields and
    `sms_template_key` exist on a rule, but no code reads them.
 5. **Logs stay on the server.** The CloudWatch agent is installed and has no
    configuration.

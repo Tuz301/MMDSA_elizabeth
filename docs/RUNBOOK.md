@@ -19,7 +19,7 @@ DB_PASSWORD=mmdsa-dev DB_SSLMODE=disable ./.venv/bin/python manage.py seed_geogr
 DB_PASSWORD=mmdsa-dev DB_SSLMODE=disable ./.venv/bin/python manage.py seed_programme
 DB_PASSWORD=mmdsa-dev DB_SSLMODE=disable ./.venv/bin/python manage.py runserver
 # Test on PostgreSQL, the engine the pilot runs. SQLite hides real faults:
-DB_USER=postgres DB_PASSWORD=mmdsa-dev DB_SSLMODE=disable ./.venv/bin/python -m pytest tests/
+DB_PASSWORD=mmdsa-dev DB_SSLMODE=disable ./.venv/bin/python -m pytest tests/
 
 cd ../dashboard
 npm install && npm run dev               # proxies /api to localhost:8000
