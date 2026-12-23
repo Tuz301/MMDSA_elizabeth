@@ -57,6 +57,16 @@ def queue_templated_message(
 #: says as much as a clinical word does.
 DEFAULT_TEMPLATES = [
     {
+        "key": "result_waiting",
+        "language": "en",
+        "body": (
+            "URGENT: Baby {baby_code} needs same-day follow up. Please open "
+            "MMDSA now and confirm that you have seen it."
+        ),
+        "expects_reply": False,
+        "reply_keywords": [],
+    },
+    {
         "key": "state_unacknowledged",
         "language": "en",
         "body": (

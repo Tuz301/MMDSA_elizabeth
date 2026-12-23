@@ -178,7 +178,7 @@ export class DataStack extends cdk.Stack {
       generateSecretString: {
         secretStringTemplate: JSON.stringify({
           TERMII_API_KEY: 'REPLACE_AFTER_DEPLOY',
-          TERMII_SENDER_ID: 'REPLACE_AFTER_DEPLOY',
+          TERMII_SENDER_ID: 'MMDSA',
           FIELD_ENCRYPTION_KEY: 'REPLACE_AFTER_DEPLOY',
         }),
         generateStringKey: 'DJANGO_SECRET_KEY',

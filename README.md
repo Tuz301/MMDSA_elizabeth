@@ -172,9 +172,10 @@ one configuration this repository refuses to make easy.
 ## What is not built
 
 - Text messages from the other alerts. A positive result that nobody has
-  acknowledged in 2 hours sends one text to each state supervisor of that
-  state. The other rules store who to notify and which message to send, but
-  nothing reads those fields: the engine raises the alert on screen and stops.
+  acknowledged sends one text to the facility supervisor after 2 hours, and one
+  to the state supervisor after 6. The other rules store who to notify and which
+  message to send, but nothing reads those fields: the engine raises the alert
+  on screen and stops.
 - The React Native client for mentor mothers (see the channel section above).
 - A live Termii integration test. This is the largest remaining risk. The whole
   causal chain assumes two-way SMS is reliable on the pilot networks, and that

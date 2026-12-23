@@ -29,8 +29,8 @@ Nothing below is deployed. Each item stops the pilot by itself.
 3. **Dashboard to API.** CloudFront has no `/api` route, and the API permits no
    other address. If you add the route, set `TRUSTED_PROXIES=2`, and replace the
    403 and 404 rules, which would change API errors into the dashboard page.
-4. **Sender name.** Choose a neutral name, register it with Termii and set
-   `TERMII_SENDER_ID`. The application does not start without it.
+4. **Sender name.** The name is MMDSA. Register it with Termii. No text arrives
+   before Termii approves it.
 5. **Logs stay on the server.** The CloudWatch agent is installed and has no
    configuration.
 6. **Error tracking.** None.
@@ -41,7 +41,7 @@ Nothing below is deployed. Each item stops the pilot by itself.
 
 | Item | Verdict | Evidence |
 |---|---|---|
-| 1.1 Queue system | Partly | Celery sends messages outside the request. Appointment reminders and the text to the state supervisor enter the queue. No other alert creates a text. |
+| 1.1 Queue system | Partly | Celery sends messages outside the request. Appointment reminders and the texts to the facility and state supervisors enter the queue. No other alert creates a text. |
 | 1.2 Caching | Met | By decision, the server does not cache clinical lists. The dashboard keeps results in memory and clears them when the user changes. |
 | 1.3 Indexes | Met | Query plans on PostgreSQL use an index for the EID, alert and appointment worklists. The handset download sorts visits without one, which is acceptable at pilot size. |
 | 1.4 Transactions | Met | Fixed. Two people could acknowledge one result at the same moment, and both times were written. The row is now locked. |
@@ -81,7 +81,7 @@ Nothing below is deployed. Each item stops the pilot by itself.
 | 4.3 Input validation | Met | Fixed. One malformed record blocked a handset upload for ever. It is now rejected alone. |
 | 4.4 Secrets | Met | No secret was found in the full public history. Settings refuse placeholder values. |
 | 4.5 HTTPS | Partly | On for the demonstration. The pilot has no certificate yet. |
-| 4.6 Privacy | Partly | Names are encrypted and each read is audited. But the 7-year retention job only simulates, no erasure procedure exists, and no neutral SMS sender name is chosen. The old default is removed, and the gateway refuses a name that discloses the programme. |
+| 4.6 Privacy | Partly | Names are encrypted and each read is audited. But the 7-year retention job only simulates, and no erasure procedure exists. The SMS sender name is now MMDSA, and the gateway refuses a name that discloses the programme. |
 
 ### 5. Observability
 
@@ -112,7 +112,7 @@ Nothing below is deployed. Each item stops the pilot by itself.
 | 7.3 SOLID | Met | By reading. No fault found. |
 | 7.4 YAGNI | Met | No speculative service found. |
 | 7.5 Dependency injection | Met | Settings supply each outside service, and the tests replace them. |
-| 7.6 Testing | Partly | 168 server tests and 26 dashboard tests. No automatic end-to-end test runs in CI. |
+| 7.6 Testing | Partly | 171 server tests and 26 dashboard tests. No automatic end-to-end test runs in CI. |
 | 7.7 Version control | Partly | Clear commits. But work went straight to main with no review by a second person. |
 
 ### 8. Network

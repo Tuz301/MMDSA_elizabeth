@@ -51,13 +51,12 @@ def _raise_alert(
     title: str,
     detail: str = "",
     mentor_mother=None,
-    subject_code: str = "",
 ) -> bool:
     """Create an alert unless one with the same key already exists."""
     if Alert.all_objects.filter(deduplication_key=dedup_key).exists():
         return False
 
-    alert = Alert.objects.create(
+    Alert.objects.create(
         rule=rule_row,
         alert_type=rule_row.alert_type,
         severity=rule_row.severity,
@@ -69,51 +68,41 @@ def _raise_alert(
         title=title,
         detail=detail,
     )
-    if rule_row.send_sms and rule_row.notify_state_supervisor:
-        _text_state_supervisors(alert, subject_code)
     return True
 
 
-def _text_state_supervisors(alert: Alert, subject_code: str) -> None:
+def _text_once(alert: Alert, users, *, kind: str, template_key: str, baby_code: str) -> None:
     """
-    Text every state supervisor of the facility's state, once for each alert.
+    Text each user who has a telephone number, once for each alert and kind.
 
-    The alert exists only when nobody has acknowledged the result in the time
-    the rule allows, so raising it is the moment to send. The template accepts
-    no reply. A reply acknowledges an alert, and the pilot measures how soon the
-    facility acknowledges a result. A reply from the state would stop that clock
-    although nobody at the facility had seen the result.
+    The templates accept no reply. A reply acknowledges an alert without naming
+    a person, and it leaves the result itself unacknowledged. The dashboard
+    records both.
     """
-    from apps.accounts.models import Role, User
     from apps.messaging.models import OutboundMessage
     from apps.messaging.services import queue_templated_message
 
-    supervisors = User.objects.filter(
-        role=Role.STATE_MANAGER,
-        state_id=alert.facility.lga.state_id,
-        is_active=True,
-    )
+    if OutboundMessage.objects.filter(alert=alert, recipient_kind=kind).exists():
+        return
     # The number is encrypted, so the database cannot filter on it.
-    reachable = [user for user in supervisors if user.phone_number]
+    reachable = [user for user in users.filter(is_active=True) if user.phone_number]
     if not reachable:
         logger.error(
-            "Alert %s was not texted. No state supervisor with a telephone "
-            "number exists for facility %s.",
+            "Alert %s was not texted. No %s with a telephone number exists for "
+            "facility %s.",
             alert.pk,
+            kind,
             alert.facility.code,
         )
     for user in reachable:
         queue_templated_message(
-            template_key=alert.rule.sms_template_key,
-            recipient_kind=OutboundMessage.Recipient.STATE_SUPERVISOR,
+            template_key=template_key,
+            recipient_kind=kind,
             msisdn=user.phone_number,
             # Not the username, which can be a person's name.
             recipient_reference=f"USER-{user.pk}",
             facility=alert.facility,
-            arguments={
-                "baby_code": subject_code,
-                "facility_code": alert.facility.code,
-            },
+            arguments={"baby_code": baby_code, "facility_code": alert.facility.code},
             alert=alert,
         )
 
@@ -138,7 +127,9 @@ def positive_result_unacknowledged(rule_row: AlertRule) -> int:
         result=EidSample.Result.POSITIVE,
         result_acknowledged_at__isnull=True,
         result_entered_at__lt=cutoff,
-    ).select_related("appointment__infant__facility", "appointment__infant__mother")
+    ).select_related(
+        "appointment__infant__facility__lga", "appointment__infant__mother"
+    )
 
     raised = 0
     for sample in samples:
@@ -156,9 +147,44 @@ def positive_result_unacknowledged(rule_row: AlertRule) -> int:
                 f"Acknowledge it and record the linkage plan."
             ),
             mentor_mother=infant.mother.mentor_mother,
-            subject_code=infant.baby_code,
         )
+        if rule_row.send_sms:
+            _text_about_result(rule_row, sample, infant, hours)
     return raised
+
+
+def _text_about_result(rule_row: AlertRule, sample, infant, hours: float) -> None:
+    """
+    Text the facility supervisor first, and the state supervisor if that fails.
+
+    The test is the result, not the alert. Acknowledging the alert on screen
+    stops its deadline, but nobody has then taken responsibility for the result.
+    """
+    from apps.accounts.models import Role, User
+    from apps.messaging.models import OutboundMessage
+
+    alert = Alert.objects.filter(deduplication_key=f"POS_UNACK:{sample.pk}").first()
+    if alert is None:
+        return
+    if rule_row.notify_facility_supervisor:
+        _text_once(
+            alert,
+            User.objects.filter(role=Role.FACILITY_SUPERVISOR, facility=infant.facility),
+            kind=OutboundMessage.Recipient.SUPERVISOR,
+            template_key=rule_row.sms_template_key,
+            baby_code=infant.baby_code,
+        )
+    state_after = rule_row.threshold_value + (rule_row.escalate_after_hours or 0)
+    if rule_row.notify_state_supervisor and hours >= state_after:
+        _text_once(
+            alert,
+            User.objects.filter(
+                role=Role.STATE_MANAGER, state_id=infant.facility.lga.state_id
+            ),
+            kind=OutboundMessage.Recipient.STATE_SUPERVISOR,
+            template_key="state_unacknowledged",
+            baby_code=infant.baby_code,
+        )
 
 
 @rule(AlertType.ART_LINKAGE_OVERDUE)
@@ -503,7 +529,8 @@ DEFAULT_RULES = [
         "notify_lga_coordinator": True,
         "notify_state_supervisor": True,
         "send_sms": True,
-        "sms_template_key": "state_unacknowledged",
+        "sms_template_key": "result_waiting",
+        # 4 hours after the facility supervisor, so 6 after result entry.
         "escalate_after_hours": 4,
     },
     {

@@ -1,4 +1,4 @@
-"""A positive result nobody acknowledged: the state supervisor gets a text."""
+"""A positive result nobody acknowledged: the facility gets a text, then the state."""
 
 from __future__ import annotations
 
@@ -46,24 +46,80 @@ def run(capture):
         return engine.evaluate_all_rules()
 
 
-def test_one_text_after_two_hours_and_never_again(
-    sample_factory, facility, sent, django_capture_on_commit_callbacks
+FACILITY_PHONE = "+2348010000009"
+
+
+@pytest.fixture
+def facility_phone(supervisor):
+    supervisor.phone_number = FACILITY_PHONE
+    supervisor.save()
+
+
+def age(sample, hours):
+    type(sample).objects.filter(pk=sample.pk).update(
+        result_entered_at=timezone.now() - timezone.timedelta(hours=hours)
+    )
+
+
+def test_the_facility_at_two_hours_the_state_at_six_each_once(
+    sample_factory, facility, sent, facility_phone, django_capture_on_commit_callbacks
 ):
     state_supervisor(facility.lga.state, "state.one")
-    fresh = sample_factory(entered_hours_ago=1)
-    run(django_capture_on_commit_callbacks)
-    assert sent == []
+    sample = sample_factory(entered_hours_ago=1)
+    seen = []
+    for hours in (1, 2.1, 5.9, 6.1, 30):
+        age(sample, hours)
+        run(django_capture_on_commit_callbacks)
+        run(django_capture_on_commit_callbacks)
+        seen.append([number for number, _ in sent])
+    assert seen == [
+        [], [FACILITY_PHONE], [FACILITY_PHONE],
+        [FACILITY_PHONE, PHONE], [FACILITY_PHONE, PHONE],
+    ]
+    code = sample.appointment.infant.baby_code
+    assert all(code in body and len(body) <= 160 for _, body in sent)
+    assert facility.code in sent[1][1]
 
-    type(fresh).objects.filter(pk=fresh.pk).update(
-        result_entered_at=timezone.now() - timezone.timedelta(hours=3)
+
+def test_an_acknowledged_result_never_reaches_the_state(
+    sample_factory, facility, sent, facility_phone, api_client,
+    django_capture_on_commit_callbacks,
+):
+    state_supervisor(facility.lga.state, "state.one")
+    sample = sample_factory(entered_hours_ago=3)
+    run(django_capture_on_commit_callbacks)
+    assert api_client.post(f"/api/v1/eid/samples/{sample.pk}/acknowledge/").status_code == 200
+    age(sample, 7)
+    run(django_capture_on_commit_callbacks)
+    assert [number for number, _ in sent] == [FACILITY_PHONE]
+
+
+def test_acknowledging_only_the_alert_does_not_stop_the_state_text(
+    sample_factory, facility, sent, facility_phone, api_client,
+    django_capture_on_commit_callbacks,
+):
+    state_supervisor(facility.lga.state, "state.one")
+    sample = sample_factory(entered_hours_ago=3)
+    run(django_capture_on_commit_callbacks)
+    alert = Alert.objects.get(alert_type="POS_UNACK")
+    api_client.post(f"/api/v1/alerts/{alert.pk}/acknowledge/")
+    age(sample, 7)
+    run(django_capture_on_commit_callbacks)
+    assert [number for number, _ in sent] == [FACILITY_PHONE, PHONE]
+
+
+def test_the_other_rules_send_no_text(
+    sent, sample_factory, facility, facility_phone, django_capture_on_commit_callbacks
+):
+    """They hold the same flags. Turning them on is a decision nobody has made."""
+    state_supervisor(facility.lga.state, "state.one")
+    appointment = sample_factory(entered_hours_ago=1).appointment
+    type(appointment).objects.filter(pk=appointment.pk).update(
+        status="SCHEDULED", due_date=timezone.localdate() - timezone.timedelta(days=10)
     )
     run(django_capture_on_commit_callbacks)
-    run(django_capture_on_commit_callbacks)
-    [(number, body)] = sent
-    infant = fresh.appointment.infant
-    assert number == PHONE
-    assert infant.baby_code in body and facility.code in body
-    assert len(body) <= 160  # One segment.
+    assert Alert.objects.filter(alert_type="EID_MISSED").exists()
+    assert sent == []
 
 
 def test_only_active_supervisors_of_that_state(
@@ -76,7 +132,7 @@ def test_only_active_supervisors_of_that_state(
     state_supervisor(facility.lga.state, "b", phone_number="+2348010000003")
     state_supervisor(facility.lga.state, "left", is_active=False)
     state_supervisor(elsewhere, "other")
-    sample_factory(entered_hours_ago=3)
+    sample_factory(entered_hours_ago=7)
     run(django_capture_on_commit_callbacks)
     assert sorted(number for number, _ in sent) == ["+2348010000002", "+2348010000003"]
 
@@ -85,7 +141,7 @@ def test_a_reply_from_the_state_is_not_an_acknowledgement(
     sample_factory, facility, sent, django_capture_on_commit_callbacks
 ):
     state_supervisor(facility.lga.state, "state.one")
-    sample_factory(entered_hours_ago=3)
+    sample_factory(entered_hours_ago=7)
     run(django_capture_on_commit_callbacks)
     inbound = gateway.handle_inbound(PHONE, "DONE")
     assert inbound.parse_status == InboundMessage.ParseStatus.UNMATCHED
@@ -96,7 +152,7 @@ def test_no_number_still_raises_the_alert_and_logs_it(
     sample_factory, facility, sent, caplog, django_capture_on_commit_callbacks
 ):
     state_supervisor(facility.lga.state, "state.one", phone_number="")
-    sample_factory(entered_hours_ago=3)
+    sample_factory(entered_hours_ago=7)
     run(django_capture_on_commit_callbacks)
     assert Alert.objects.filter(alert_type="POS_UNACK").count() == 1
     assert sent == [] and "was not texted" in caplog.text
@@ -108,7 +164,7 @@ def test_a_text_lost_in_a_queue_outage_is_sent_later(
     from apps.messaging import tasks
 
     state_supervisor(facility.lga.state, "state.one")
-    sample_factory(entered_hours_ago=3)
+    sample_factory(entered_hours_ago=7)
     real = tasks.send_message.delay
     monkeypatch.setattr(tasks.send_message, "delay", lambda *_: 1 / 0)
     run(django_capture_on_commit_callbacks)

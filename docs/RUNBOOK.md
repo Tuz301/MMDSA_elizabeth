@@ -51,17 +51,23 @@ billing alarm — cost surprises are incidents too.
 - **A bad alert rule change**: no deploy needed — set `is_enabled=false` or
   restore the threshold in the admin; the audit log holds every prior value.
 
-## The text to the state supervisor
+## The texts about a positive result
 
-The engine runs every 15 minutes. When a positive result has no acknowledgement
-2 hours after entry, each active state supervisor of that state gets one text.
-It gives the Baby Code and the facility code. It accepts no reply, because a
-reply counts as an acknowledgement, and only the facility can acknowledge.
+The engine runs every 15 minutes and looks for a positive result that nobody has
+acknowledged.
 
-- To change the delay, change `threshold_value` on the `POS_UNACK` rule. This
-  also changes when the alert appears on screen.
-- If the log says "was not texted", no state supervisor with a telephone number
-  exists for that state. Create one with `provision_user --state-code`.
+| Time after result entry | Who gets one text | Setting on the `POS_UNACK` rule |
+|---|---|---|
+| 2 hours | Each facility supervisor of that facility | `threshold_value` |
+| 6 hours | Each state supervisor of that state | `threshold_value` plus `escalate_after_hours` |
+
+- The texts accept no reply. The facility supervisor acknowledges the result in
+  MMDSA, on the EID cascade page.
+- To acknowledge the alert only, on the Alerts page, does not stop the text to
+  the state. The result itself must be acknowledged.
+- If the log says "was not texted", no such supervisor with a telephone number
+  exists. Create one with `provision_user`.
+- The sender name is MMDSA. Termii must approve it before any text arrives.
 
 ## When an alarm fires
 
