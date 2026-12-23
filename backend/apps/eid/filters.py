@@ -45,6 +45,12 @@ class EidSampleFilter(django_filters.FilterSet):
         help_text="True narrows to positive results nobody has acknowledged.",
     )
 
+    needs_action = django_filters.BooleanFilter(
+        field_name="caregiver_informed_at",
+        lookup_expr="isnull",
+        help_text="True narrows to samples whose cascade is not complete.",
+    )
+
     class Meta:
         model = EidSample
         fields = {

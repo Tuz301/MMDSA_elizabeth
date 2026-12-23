@@ -44,6 +44,8 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    # First, so the load balancer is answered before the host check.
+    "apps.common.middleware.EdgeMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -86,7 +88,10 @@ DATABASES = {
         "HOST": os.environ.get("DB_HOST", "localhost"),
         "PORT": os.environ.get("DB_PORT", "5432"),
         "CONN_MAX_AGE": 60,
-        "OPTIONS": {"sslmode": os.environ.get("DB_SSLMODE", "require")},
+        "OPTIONS": {
+            "sslmode": os.environ.get("DB_SSLMODE", "require"),
+            "connect_timeout": 5,
+        },
     }
 }
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
@@ -128,6 +133,9 @@ REST_FRAMEWORK = {
     "DEFAULT_FILTER_BACKENDS": [
         "django_filters.rest_framework.DjangoFilterBackend",
         "rest_framework.filters.OrderingFilter",
+        # Active only on a view that names search_fields. Programme codes
+        # only: names are encrypted, and a name must never enter a URL.
+        "rest_framework.filters.SearchFilter",
     ],
     # StandardPagination caps the page size. The bare LimitOffsetPagination
     # has no max_limit, which would let one request dump every patient row a
@@ -146,6 +154,12 @@ REST_FRAMEWORK = {
         "inbound_sms": "600/hour",
         "user": "1000/hour",
     },
+    # How many proxies in front of the application are ours. Each one appends
+    # an address to X-Forwarded-For, and every entry before those is written by
+    # the caller. Without this number a caller escapes a rate limit by sending
+    # a different header each time. Load balancer alone: 1. CloudFront in front
+    # of the load balancer: 2.
+    "NUM_PROXIES": int(os.environ.get("TRUSTED_PROXIES", "1")),
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "DATETIME_FORMAT": "iso-8601",
 }
@@ -278,12 +292,7 @@ LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
     "formatters": {
-        "json": {
-            "format": (
-                '{"time":"%(asctime)s","level":"%(levelname)s",'
-                '"logger":"%(name)s","message":"%(message)s"}'
-            )
-        }
+        "json": {"()": "apps.common.logs.JsonFormatter"},
     },
     "handlers": {
         "console": {"class": "logging.StreamHandler", "formatter": "json"},

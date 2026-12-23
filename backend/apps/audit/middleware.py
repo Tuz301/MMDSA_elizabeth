@@ -13,7 +13,10 @@ correctly under async views and under Celery.
 from __future__ import annotations
 
 import contextvars
+import ipaddress
 from typing import Any
+
+from django.conf import settings
 
 _request_context: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
     "mmdsa_request_context", default=None
@@ -45,20 +48,32 @@ class AuditContextMiddleware:
                 "user_agent": request.META.get("HTTP_USER_AGENT", "")[:300],
                 "path": request.path[:200],
                 "method": request.method,
+                "pending": [],
             }
         )
         try:
-            return self.get_response(request)
+            response = self.get_response(request)
+            pending = get_request_context()["pending"]
+            if pending:
+                # One statement for the page, one row per record. If the rows
+                # cannot be written the request fails here, so no identifier
+                # leaves the server without its audit record.
+                from .models import AuditLog
+
+                AuditLog.objects.bulk_create(pending)
+            return response
         finally:
             set_request_context({})
 
     @staticmethod
     def _client_ip(request) -> str | None:
-        # The application sits behind an Application Load Balancer, so the
-        # client address is the first entry in the forwarded header. Trust it
-        # only because the security group allows traffic from the balancer
-        # alone.
-        forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "")
-        if forwarded:
-            return forwarded.split(",")[0].strip()
-        return request.META.get("REMOTE_ADDR")
+        # Each proxy appends the address it saw, so only the last entries are
+        # ours. The first entry is whatever the caller typed: reading it let a
+        # caller choose the address the audit trail recorded.
+        hops = [h.strip() for h in request.META.get("HTTP_X_FORWARDED_FOR", "").split(",")]
+        proxies = settings.REST_FRAMEWORK["NUM_PROXIES"]
+        address = hops[-min(proxies, len(hops))] or request.META.get("REMOTE_ADDR")
+        try:
+            return str(ipaddress.ip_address(address))
+        except ValueError:
+            return None

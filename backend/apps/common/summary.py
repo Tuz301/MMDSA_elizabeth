@@ -159,6 +159,11 @@ def metrics_summary(request):
         ).values_list("acknowledged_at", "acknowledge_by")
         if acknowledged_at <= deadline
     )
+    # An open alert whose deadline has not arrived has neither met nor missed
+    # it. Counting it as a miss made the figure worse after every busy day.
+    alerts_due = window_alerts.exclude(
+        acknowledged_at__isnull=True, acknowledge_by__gte=timezone.now()
+    ).count()
     alerts_past_deadline_now = alerts.filter(
         status__in=[Alert.Status.OPEN, Alert.Status.ESCALATED],
         acknowledge_by__lt=timezone.now(),
@@ -226,7 +231,8 @@ def metrics_summary(request):
             },
             "alerts": {
                 "raised": alerts_total,
-                "sla_compliance_pct": pct(alerts_in_sla, alerts_total),
+                "due": alerts_due,
+                "sla_compliance_pct": pct(alerts_in_sla, alerts_due),
                 "past_deadline_now": alerts_past_deadline_now,
                 "acknowledged_via": acknowledged_via,
             },

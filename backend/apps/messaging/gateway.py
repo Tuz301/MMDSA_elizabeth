@@ -19,6 +19,7 @@ import logging
 from typing import Any
 
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 
 from .guards import check_outbound_body, redact_for_log
@@ -279,9 +280,11 @@ def handle_inbound(msisdn: str, raw_body: str, provider_message_id: str = "") ->
         ).first()
 
     if match.alert_id and keyword in {"DONE", "SEEN", "YES", "OK"}:
-        alert = Alert.objects.filter(pk=match.alert_id).first()
+        with transaction.atomic():
+            alert = Alert.objects.select_for_update().filter(pk=match.alert_id).first()
+            if alert is not None:
+                alert.acknowledge(user=None, channel="SMS")
         if alert is not None:
-            alert.acknowledge(user=None, channel="SMS")
             inbound.matched_alert = alert
             inbound.action_taken = f"Acknowledged alert {alert.pk} by SMS reply."
 

@@ -17,9 +17,14 @@ def record(
     fields: list[str] | None = None,
     justification: str = "",
     response_status: int | None = None,
+    batch: bool = False,
 ) -> AuditLog:
     """
     Write one audit record.
+
+    With batch, the record is written with the others from the same request,
+    before the response leaves. Use it for reads: a list of 100 records would
+    otherwise cost 100 separate inserts.
 
     Never pass a field value into this function. Pass the field name only. See
     the module docstring in apps.audit.models.
@@ -29,7 +34,7 @@ def record(
     if not getattr(user, "is_authenticated", False):
         user = None
 
-    return AuditLog.objects.create(
+    entry = AuditLog(
         actor=user,
         actor_username=getattr(user, "username", "") or "anonymous",
         actor_role=getattr(user, "role", ""),
@@ -46,6 +51,11 @@ def record(
         response_status=response_status,
         justification=justification,
     )
+    if batch and "pending" in context:
+        context["pending"].append(entry)
+    else:
+        entry.save(force_insert=True)
+    return entry
 
 
 def record_identifier_read(obj: Any, fields: list[str], reference: str = "") -> AuditLog:
@@ -62,4 +72,5 @@ def record_identifier_read(obj: Any, fields: list[str], reference: str = "") -> 
         obj=obj,
         object_reference=reference,
         fields=fields,
+        batch=True,
     )

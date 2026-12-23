@@ -23,6 +23,7 @@ the whole point of location verification is that it cannot be.
 from __future__ import annotations
 
 import logging
+import uuid
 
 from django.db import transaction
 from django.utils import timezone
@@ -127,8 +128,6 @@ def push(request):
     what to mark as sent. A single overall success flag would force the handset
     to resend the whole batch after any failure.
     """
-    push.throttle_scope = "sync"
-
     records = request.data.get("visits", [])
     device_id = str(request.data.get("device_id", ""))[:64]
     app_version = str(request.data.get("app_version", ""))[:20]
@@ -158,10 +157,17 @@ def push(request):
     oldest = None
 
     for raw in records:
-        record_id = raw.get("id")
+        # One malformed record must not fail the batch. The handset would send
+        # the same batch again and never get past it.
+        record_id = raw.get("id") if isinstance(raw, dict) else None
+        try:
+            uuid.UUID(str(record_id))
+        except ValueError:
+            rejected.append({"id": record_id, "errors": {"id": ["Not a valid UUID."]}})
+            continue
 
         # Idempotency. A retry carries an identifier the server already holds.
-        if record_id and HomeVisit.all_objects.filter(pk=record_id).exists():
+        if HomeVisit.all_objects.filter(pk=record_id).exists():
             duplicates.append(str(record_id))
             continue
 
@@ -265,8 +271,6 @@ def pull(request):
     nothing else. next_since is the server time, not the newest record time,
     so a record written during the request is not skipped on the next pull.
     """
-    pull.throttle_scope = "sync"
-
     since = request.query_params.get("since")
     now = timezone.now()
 
@@ -311,3 +315,9 @@ def _parse_timestamp(value: str):
     if timezone.is_naive(parsed):
         return timezone.make_aware(parsed)
     return parsed
+
+
+# The throttle reads its scope from the view class. An attribute set on the
+# function, or set while the view runs, is never seen and applies no limit.
+push.cls.throttle_scope = "sync"
+pull.cls.throttle_scope = "sync"

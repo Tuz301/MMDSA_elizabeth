@@ -23,6 +23,23 @@ SECURE_HSTS_PRELOAD = True
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
 
+# A query that runs longer than this is cancelled, so one bad query cannot hold
+# every connection. Raise it for a long migration.
+DATABASES["default"]["OPTIONS"]["options"] = (  # noqa: F405
+    f"-c statement_timeout={int(os.environ.get('DB_STATEMENT_TIMEOUT_MS', '20000'))}"
+)
+
+# Rate-limit counts are shared by every process and instance. Counts held in
+# process memory would multiply each limit by the number of processes.
+CACHES = {
+    "default": {
+        "BACKEND": "apps.common.cache.FailOpenRedisCache",
+        "LOCATION": CELERY_BROKER_URL,  # noqa: F405
+        "KEY_PREFIX": "mmdsa",
+        "OPTIONS": {"socket_timeout": 1, "socket_connect_timeout": 1},
+    }
+}
+
 # Fail fast. A missing key here means patient identifiers would be written in
 # plain text, so the application must refuse to start.
 _REQUIRED = {
