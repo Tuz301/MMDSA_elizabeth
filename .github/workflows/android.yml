@@ -147,6 +147,9 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           TOOLS="$ANDROID_HOME/cmdline-tools/latest/bin"
+          # The runner does not have adb on its path.
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
           IMAGE="system-images;android-${{ matrix.api }};google_apis;x86_64"
           mkdir -p "$ANDROID_AVD_HOME"
           df -h / "$RUNNER_TEMP" | cat
@@ -154,11 +157,7 @@ jobs:
           echo no | "$TOOLS/avdmanager" create avd -n phone -k "$IMAGE" -d pixel_2
           "$ANDROID_HOME/emulator/emulator" -list-avds
           "$ANDROID_HOME/emulator/emulator" -accel-check || true
-          # The emulator trusts the key that it finds when it starts.
-          mkdir -p ~/.android
           adb start-server
-          adb devices
-          ls ~/.android
           nohup "$ANDROID_HOME/emulator/emulator" -no-metrics -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 -partition-size 4096 > emulator.log 2>&1 &
           ready() { [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; }
           for i in $(seq 1 90); do ready && break; sleep 4; done
