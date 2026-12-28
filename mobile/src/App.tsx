@@ -14,7 +14,7 @@ import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-cont
 import { Offline, Refused, SessionEnded } from "./api";
 import { DEMO } from "./config";
 import { account, api, syncNow } from "./core";
-import { hideScreen, onConnected, openStore, secrets, startBackground } from "./native";
+import { onConnected, openStore, secrets, startBackground } from "./native";
 import { clearPin, hasPin } from "./pin";
 import { ChoosePin, Locked, SignIn } from "./screens/Enter";
 import { Families, FamilyPage } from "./screens/Families";
@@ -92,7 +92,6 @@ function Frame({ look, onLook }: { look: ThemeChoice; onLook: (choice: ThemeChoi
   useEffect(() => {
     void (async () => {
       try {
-        if (!DEMO) await hideScreen();
         const opened = await openStore();
         setStore(opened);
         await load(opened);

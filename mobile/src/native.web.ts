@@ -48,4 +48,3 @@ export function onConnected(callback: () => void) {
 }
 export function defineBackground() {}
 export async function startBackground() {}
-export async function hideScreen() {}

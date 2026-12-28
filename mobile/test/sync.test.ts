@@ -202,16 +202,13 @@ it("puts the visits that need her first", () => {
   expect(inOrder([make("s", "sent"), make("w", "waiting"), make("r", "refused")]).map((v) => v.id)).toEqual(["r", "w", "s"]);
 });
 
-describe("the network returns", () => {
-  it("is noticed when she opened the app with none", () => {
-    let calls = 0;
-    const heard = whenItReturns(() => calls++);
-    heard(true);
-    expect(calls).toBe(1);
-    heard(true);
-    expect(calls).toBe(1);
-    heard(false);
-    heard(true);
-    expect(calls).toBe(2);
-  });
+it("notices the network when she opened the app with none", () => {
+  let calls = 0;
+  const heard = whenItReturns(() => calls++);
+  heard(true);
+  heard(true);
+  expect(calls).toBe(1);
+  heard(false);
+  heard(true);
+  expect(calls).toBe(2);
 });

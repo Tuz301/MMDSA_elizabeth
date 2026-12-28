@@ -7,7 +7,6 @@ import * as BackgroundTask from "expo-background-task";
 import * as Crypto from "expo-crypto";
 import * as Location from "expo-location";
 import * as Network from "expo-network";
-import * as ScreenCapture from "expo-screen-capture";
 import * as SecureStore from "expo-secure-store";
 import * as SQLite from "expo-sqlite";
 import * as TaskManager from "expo-task-manager";
@@ -167,9 +166,4 @@ export function defineBackground(work: () => Promise<unknown>) {
 /** Android decides the moment. It waits for a network and for enough battery. */
 export async function startBackground() {
   await BackgroundTask.registerTaskAsync(TASK, { minimumInterval: 30 }).catch(() => undefined);
-}
-
-/** No screenshots, and a blank picture in the list of open apps. */
-export async function hideScreen() {
-  await ScreenCapture.preventScreenCaptureAsync();
 }

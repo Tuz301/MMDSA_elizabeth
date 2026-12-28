@@ -9,7 +9,7 @@
  */
 import type { ExpoConfig } from "expo/config";
 
-import withSigning from "./signing.plugin.ts";
+import { withHiddenScreen, withSigning } from "./android.plugin.ts";
 
 const pilot = process.env.APP_VARIANT === "pilot";
 
@@ -42,17 +42,16 @@ const config: ExpoConfig = {
     blockedPermissions: [
       "android.permission.ACCESS_BACKGROUND_LOCATION",
       "android.permission.READ_EXTERNAL_STORAGE",
-      "android.permission.READ_MEDIA_IMAGES",
       "android.permission.WRITE_EXTERNAL_STORAGE",
       "android.permission.SYSTEM_ALERT_WINDOW",
       "android.permission.VIBRATE",
       "android.permission.USE_BIOMETRIC",
       "android.permission.USE_FINGERPRINT",
-      "android.permission.DETECT_SCREEN_CAPTURE",
     ],
   },
   plugins: [
     [withSigning as never, { required: pilot }],
+    ...(pilot ? [withHiddenScreen as never] : []),
     ["expo-sqlite", { useSQLCipher: true }],
     ["expo-secure-store", { configureAndroidBackup: false }],
     [
