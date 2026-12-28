@@ -212,12 +212,15 @@ files = [f for f in copy.rglob("*") if f.is_file()] if copy.exists() else []
 databases = [f for f in files if f.name.startswith("mmdsa.db")]
 ok("the records file exists", databases, str(files)[:400])
 ok("it is not readable as a database", all(b"SQLite format 3" not in f.read_bytes() for f in databases if f.name == "mmdsa.db"))
+# The program itself is not here: these are only the files that the app wrote.
+settings = [f for f in files if "shared_prefs" in f.parts]
+ok("the key storage was read too", settings, str(files)[:400])
 raw = b"".join(f.read_bytes() for f in files)
 for name, secret in {
-    "a family code": rb"CL-[A-Z]{2}-\d", "the four numbers": rb"4829[^0-9]", "a name": rb"Demo Client",
+    "a family code": rb"CL-[A-Z]{2}-\d", "the four numbers": rb"4829", "a name": rb"Demo Client",
     "a visit": rb"visit_date\"", "the sign-in": rb"\"access\":",
 }.items():
-    hit = re.search(secret, raw) if name != "the four numbers" else None
+    hit = re.search(secret, raw)
     ok(f"no {name} in clear text", not hit, str(hit)[:200])
 
 # -- The network returns ----------------------------------------------------------

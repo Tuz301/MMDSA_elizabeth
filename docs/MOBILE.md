@@ -17,7 +17,8 @@ The code is in `mobile/`. It is React Native with Expo, as the proposal says.
 - Four numbers open the app. After five wrong tries she must wait. After ten she
   must sign in again. Her unsent visits stay on the phone.
 - The app locks after one minute in the background.
-- The pilot app blocks screenshots. The demonstration permits them.
+- The pilot app blocks screenshots. The demonstration permits them. A build with
+  no signing key and no pilot settings can only be the demonstration.
 - Android makes no backup of the app.
 
 ## How a visit reaches the server
@@ -43,7 +44,7 @@ The server decides if the position matches the house. The phone cannot.
 GitHub builds the app. Google's build tools are not necessary on your computer.
 
 - **Demonstration.** Each change of `mobile/` starts the workflow "Android". It
-  makes `mmdsa-demo.apk`, installs the app on Android 9 and Android 14, and uses
+  makes `mmdsa-demo.apk`, installs the app on Android 9, 14 and 16, and uses
   it as a mentor mother does. The script is `mobile/e2e/drive.py`.
 - **Pilot.** Open Actions, select "Android", select "Run workflow", and select
   "pilot". The build stops if a setting or the signing key is missing.
@@ -78,6 +79,20 @@ can get an update. Do not put the key in the code: the repository is public.
 | Public Google Play | Not recommended | Everybody can see who made the app and what it is for |
 
 The name and the picture of the app say nothing about health. Do not change that.
+
+## What the emulator test proves
+
+On each Android version the script does these steps against the demonstration:
+
+1. It records a visit with no network, stops the app, and opens it again. The
+   visit is still there.
+2. It reads the files of the app, as a thief can on an open phone. No family
+   code, name, visit, sign-in or four numbers are readable.
+3. The network returns. The visit goes without a tap, and arrives one time.
+4. It closes the app with a visit that waits. Android sends the visit. The test
+   moves the clock forward, because Android usually waits 30 minutes.
+5. It leaves the app for a minute. The app locks, and the name is gone.
+6. It checks the permissions, the log of the phone, and that nothing crashed.
 
 ## Test on a real phone before the pilot
 
