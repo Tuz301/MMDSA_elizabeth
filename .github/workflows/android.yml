@@ -1,0 +1,132 @@
+# Builds the Android app and uses it on an emulator, as a mentor mother does.
+#
+# The demonstration build runs on each change of mobile/. The pilot build runs
+# only when a person starts it, and stops if a setting or the signing key is
+# missing.
+
+name: Android
+
+on:
+  push:
+    paths: ["mobile/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: demo or pilot
+        type: choice
+        options: [demo, pilot]
+        default: demo
+
+permissions:
+  contents: read
+
+env:
+  APP_VARIANT: ${{ inputs.variant || 'demo' }}
+  VERSION_CODE: ${{ github.run_number }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - name: Read the signing key
+        if: env.APP_VARIANT == 'pilot'
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          test -n "$KEYSTORE" || { echo "The secret ANDROID_KEYSTORE_BASE64 is not set."; exit 1; }
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "ANDROID_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+      - name: Build
+        env:
+          API_URL: ${{ env.APP_VARIANT == 'pilot' && vars.PILOT_API_URL || 'https://mmdsa-demo.vercel.app' }}
+          COGNITO_USER_POOL_ID: ${{ vars.COGNITO_USER_POOL_ID }}
+          COGNITO_MOBILE_CLIENT_ID: ${{ vars.COGNITO_MOBILE_CLIENT_ID }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          npm run prebuild
+          cd android
+          mkdir -p "$RUNNER_TEMP/out"
+          APK=app/build/outputs/apk/release/app-release.apk
+          if [ "$APP_VARIANT" = demo ]; then
+            # For the emulator. Phones do not need this processor.
+            ./gradlew assembleRelease -PreactNativeArchitectures=x86_64 --console=plain
+            cp $APK "$RUNNER_TEMP/emulator.apk"
+          fi
+          ./gradlew assembleRelease bundleRelease -PreactNativeArchitectures=armeabi-v7a,arm64-v8a --console=plain
+          cp $APK "$RUNNER_TEMP/out/mmdsa-$APP_VARIANT.apk"
+          cp app/build/outputs/bundle/release/app-release.aab "$RUNNER_TEMP/out/mmdsa-$APP_VARIANT.aab"
+          ls -la "$RUNNER_TEMP/out"
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/aapt2" dump badging "$RUNNER_TEMP/out/mmdsa-$APP_VARIANT.apk" | grep -E "^package|sdkVersion|targetSdk|uses-permission|label:"
+          "$BT/apksigner" verify --print-certs "$RUNNER_TEMP/out/mmdsa-$APP_VARIANT.apk" | head -3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mmdsa-${{ env.APP_VARIANT }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: env.APP_VARIANT == 'demo'
+        with:
+          name: emulator
+          path: ${{ runner.temp }}/emulator.apk
+          retention-days: 3
+
+  use:
+    name: Use the app on Android ${{ matrix.android }}
+    needs: build
+    if: inputs.variant != 'pilot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      # Both use the same made-up account, so they take turns.
+      max-parallel: 1
+      matrix:
+        include:
+          - { api: 28, android: "9" }
+          - { api: 34, android: "14" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: emulator
+      - name: Start a phone
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          TOOLS="$ANDROID_HOME/cmdline-tools/latest/bin"
+          IMAGE="system-images;android-${{ matrix.api }};google_apis;x86_64"
+          yes | "$TOOLS/sdkmanager" --install "emulator" "platform-tools" "$IMAGE" > /dev/null
+          echo no | "$TOOLS/avdmanager" create avd -n phone -k "$IMAGE" -d pixel_2
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -memory 3072 > emulator.log 2>&1 &
+          "$ANDROID_HOME/platform-tools/adb" wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
+          sleep 15
+          adb install emulator.apk
+      - run: python3 mobile/e2e/drive.py e2e-out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens-android-${{ matrix.android }}
+          path: |
+            e2e-out/*.png
+            e2e-out/logcat.txt
