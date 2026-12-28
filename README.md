@@ -38,6 +38,8 @@ backend/                  Django 5.2 LTS, Django REST Framework.
   apps/messaging/         Termii gateway, privacy guard, reply parsing.
   apps/audit/             The audit trail and the retention jobs.
   tests/                  The test suite.
+
+mobile/                   The Android app for mentor mothers. See docs/MOBILE.md.
 ```
 
 ## Running it

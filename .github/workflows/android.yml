@@ -20,6 +20,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   APP_VARIANT: ${{ inputs.variant || 'demo' }}
   VERSION_CODE: ${{ github.run_number }}
@@ -110,19 +114,31 @@ jobs:
         with:
           name: emulator
       - name: Start a phone
+        timeout-minutes: 12
+        env:
+          # The two tools look in different places when this is not set.
+          ANDROID_AVD_HOME: ${{ runner.temp }}/avd
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           TOOLS="$ANDROID_HOME/cmdline-tools/latest/bin"
           IMAGE="system-images;android-${{ matrix.api }};google_apis;x86_64"
-          yes | "$TOOLS/sdkmanager" --install "emulator" "platform-tools" "$IMAGE" > /dev/null
+          mkdir -p "$ANDROID_AVD_HOME"
+          df -h / "$RUNNER_TEMP" | cat
+          (yes 2>/dev/null || true) | "$TOOLS/sdkmanager" --install "emulator" "platform-tools" "$IMAGE" | tail -3
           echo no | "$TOOLS/avdmanager" create avd -n phone -k "$IMAGE" -d pixel_2
-          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -memory 3072 > emulator.log 2>&1 &
-          "$ANDROID_HOME/platform-tools/adb" wait-for-device
-          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
+          "$ANDROID_HOME/emulator/emulator" -list-avds
+          "$ANDROID_HOME/emulator/emulator" -accel-check || true
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 -partition-size 4096 > emulator.log 2>&1 &
+          ready() { [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; }
+          for i in $(seq 1 90); do ready && break; sleep 4; done
+          ready || { echo "The phone did not start."; cat emulator.log; exit 1; }
           sleep 15
           adb install emulator.apk
-      - run: python3 mobile/e2e/drive.py e2e-out
+      - if: failure()
+        run: tail -60 emulator.log || true
+      - run: python3 -u mobile/e2e/drive.py e2e-out
+        timeout-minutes: 25
       - uses: actions/upload-artifact@v4
         if: always()
         with:
