@@ -8,30 +8,40 @@
  * enforces every permission again.
  */
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 
-import { useMe } from "../api/hooks";
+import { useMe, useMetricsSummary } from "../api/hooks";
+import type { Me } from "../api/types";
 import { AUTH_MODE, useAuth } from "../auth/AuthContext";
-import { ErrorBanner, SavedNotice } from "./ui";
+import { Icon, type IconName } from "./icons";
+import { ErrorBanner, SavedNotice, Sheet } from "./ui";
 
 export function DemoBanner() {
   return (
     <div className="demo-banner" role="note">
-      <strong>Demonstration.</strong> Every record is made up. Do not enter real
-      patient details: other visitors can see what you type. It reloads every night.
+      <strong>Demonstration.</strong> Made-up records. Never enter real patient details.
     </div>
   );
 }
 
-const PAGES: [path: string, name: string, clinicalOnly?: boolean][] = [
-  ["/", "Overview"],
-  ["/alerts", "Alerts"],
-  ["/eid", "EID cascade", true],
-  ["/visits", "Home visits"],
-  ["/registry", "Registry", true],
-  ["/analytics", "Analytics"],
+interface Page {
+  path: string;
+  name: string;
+  icon: IconName;
+  clinicalOnly?: boolean;
+}
+
+const PAGES: Page[] = [
+  { path: "/", name: "Home", icon: "home" },
+  { path: "/alerts", name: "Alerts", icon: "bell" },
+  { path: "/eid", name: "Tests", icon: "drop", clinicalOnly: true },
+  { path: "/visits", name: "Visits", icon: "pin" },
+  { path: "/registry", name: "Registry", icon: "people", clinicalOnly: true },
+  { path: "/analytics", name: "Analytics", icon: "chart" },
 ];
+/** A phone shows this many pages in the bar and the rest under More. */
+const ON_PHONE = 4;
 
 export function Layout() {
   const { data: me, error, isLoading, refetch } = useMe();
@@ -40,13 +50,15 @@ export function Layout() {
   const { pathname } = useLocation();
   const main = useRef<HTMLElement>(null);
   const arrived = useRef(pathname);
+  const [more, setMore] = useState(false);
 
   // A new page: name it in the browser tab, and start reading at its top.
   useEffect(() => {
-    const name = PAGES.find(([path]) => path === pathname)?.[1];
+    const name = PAGES.find(({ path }) => path === pathname)?.name;
     document.title = name ? `${name} · MMDSA` : "MMDSA Supervision";
     if (arrived.current === pathname) return;
     arrived.current = pathname;
+    setMore(false);
     window.scrollTo(0, 0);
     main.current?.focus({ preventScroll: true });
   }, [pathname]);
@@ -66,40 +78,76 @@ export function Layout() {
     );
   }
 
-  const scope = me.facility?.name ?? me.lga?.name ?? me.state?.name ?? "All sites";
-  const clinical = me.may_enter_clinical_data;
+  const pages = PAGES.filter((page) => me.may_enter_clinical_data || !page.clinicalOnly);
+  const extra = pages.slice(ON_PHONE);
 
   return (
     <>
-    <a className="skip" href="#main">Skip to the page</a>
-    {AUTH_MODE === "demo" && <DemoBanner />}
-    <div className="shell">
-      <aside className="sidebar">
-        <div className="brand">
-          MMDSA
-          <small>PMTCT supervision</small>
-        </div>
-        <nav aria-label="Pages">
-          {PAGES.filter(([, , clinicalOnly]) => clinical || !clinicalOnly).map(([path, name]) => (
-            <NavLink key={path} to={path} end={path === "/"}>{name}</NavLink>
-          ))}
-        </nav>
-        <div className="whoami">
-          <span className="whoami-detail">
-            <strong>{me.username}</strong>
-            {me.role_display}
-            <div>{scope}</div>
-          </span>
-          <button className="subtle" onClick={signOut}>
-            {AUTH_MODE === "demo" ? "Switch role" : "Sign out"}
-          </button>
-        </div>
-      </aside>
-      <main className="main" id="main" ref={main} tabIndex={-1}>
-        <Outlet context={me} />
-      </main>
-    </div>
-    <SavedNotice />
+      <a className="skip" href="#main">Skip to the page</a>
+      {AUTH_MODE === "demo" && <DemoBanner />}
+      <div className="shell">
+        <aside className="sidebar">
+          <div className="brand">MMDSA</div>
+          <nav aria-label="Pages">
+            {pages.map((page, i) => (
+              <PageLink key={page.path} page={page} className={i < ON_PHONE ? "" : "extra"} />
+            ))}
+            <button
+              className={`more ${extra.some(({ path }) => path === pathname) ? "active" : ""}`}
+              aria-haspopup="dialog"
+              onClick={() => setMore(true)}
+            >
+              <Icon name="menu" />
+              More
+            </button>
+          </nav>
+          <Account me={me} onLeave={signOut} />
+        </aside>
+        <main className="main" id="main" ref={main} tabIndex={-1}>
+          <Outlet context={me} />
+        </main>
+      </div>
+      {more && (
+        <Sheet title="More" onClose={() => setMore(false)}>
+          {extra.length > 0 && (
+            <nav className="more-pages" aria-label="More pages">
+              {extra.map((page) => <PageLink key={page.path} page={page} />)}
+            </nav>
+          )}
+          <Account me={me} onLeave={signOut} />
+        </Sheet>
+      )}
+      <SavedNotice />
     </>
+  );
+}
+
+function PageLink({ page, className = "" }: { page: Page; className?: string }) {
+  const waiting = useMetricsSummary().data?.eid_cascade.unacknowledged_positives_now ?? 0;
+  const badge = page.path === "/eid" && waiting > 0;
+  return (
+    <NavLink to={page.path} end={page.path === "/"} className={className}>
+      <Icon name={page.icon} />
+      {page.name}
+      {badge && (
+        <b>
+          {waiting}
+          <span className="sr-only"> positive results waiting</span>
+        </b>
+      )}
+    </NavLink>
+  );
+}
+
+function Account({ me, onLeave }: { me: Me; onLeave: () => void }) {
+  const scope = me.facility?.name ?? me.lga?.name ?? me.state?.name ?? "All sites";
+  return (
+    <div className="account">
+      <strong>{me.role_display}</strong>
+      <span>{scope}</span>
+      <button className="secondary" onClick={onLeave}>
+        {AUTH_MODE === "demo" ? "Switch role" : "Sign out"}
+      </button>
+    </div>
   );
 }

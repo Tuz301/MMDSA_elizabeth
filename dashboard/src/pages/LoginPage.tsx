@@ -11,14 +11,15 @@ import { useState, type FormEvent } from "react";
 import type { Role } from "../api/types";
 import { AUTH_MODE, useAuth } from "../auth/AuthContext";
 import { DemoBanner } from "../components/Layout";
+import { Icon } from "../components/icons";
 import { ErrorBanner } from "../components/ui";
 
 const DEMO_ROLES: [Role, string, string][] = [
-  ["FACILITY_SUPERVISOR", "Facility supervisor", "One site. Enters and acknowledges results. Start here."],
-  ["MENTOR_MOTHER", "Mentor mother", "Her own clients only. Cannot enter clinical data."],
-  ["LGA_COORDINATOR", "LGA coordinator", "One local government area. Sees codes, never names."],
-  ["STATE_MANAGER", "State programme manager", "One state. Sees codes, never names."],
-  ["SYSTEM_ADMIN", "System administrator", "All sites. Best view of the analytics."],
+  ["FACILITY_SUPERVISOR", "Facility supervisor", "One facility. Start here."],
+  ["MENTOR_MOTHER", "Mentor mother", "Her own clients only"],
+  ["LGA_COORDINATOR", "LGA coordinator", "One area. Codes, no names"],
+  ["STATE_MANAGER", "State programme manager", "One state. Codes, no names"],
+  ["SYSTEM_ADMIN", "System administrator", "All sites and analytics"],
 ];
 
 function DemoEntry() {
@@ -42,14 +43,17 @@ function DemoEntry() {
       <DemoBanner />
       <div className="login-wrap">
         <div className="login-card wide">
-          <h1>MMDSA Supervision</h1>
-          <p className="subtitle">Choose a role. Each one sees only what that person would see.</p>
+          <h1>MMDSA</h1>
+          <p>Choose who you are today.</p>
           <ErrorBanner error={error ?? (authNotice ? new Error(authNotice) : null)} />
           <div className="role-list">
             {DEMO_ROLES.map(([role, name, detail]) => (
               <button key={role} disabled={busy} onClick={() => void enter(role)}>
-                <strong>{name}</strong>
-                <span>{detail}</span>
+                <span>
+                  <strong>{name}</strong>
+                  {detail}
+                </span>
+                <Icon name="next" />
               </button>
             ))}
           </div>
@@ -110,13 +114,13 @@ function AccountEntry() {
     <div className="login-wrap">
       <form className="login-card" onSubmit={submit}>
         <h1>MMDSA Supervision</h1>
-        <p className="subtitle">Sign in with your programme account.</p>
+        <p>Sign in with your programme account.</p>
         {(message ?? authNotice) && (
           <div className="banner-error">{message ?? authNotice}</div>
         )}
 
         {AUTH_MODE === "session" ? (
-          <p style={{ color: "var(--ink-soft)" }}>
+          <p>
             Development mode: sign in to the Django admin at{" "}
             <code className="code">/admin/</code> on the backend first, then
             continue here with that session.
@@ -127,7 +131,6 @@ function AccountEntry() {
             <textarea
               id="token"
               rows={4}
-              style={{ width: "100%" }}
               value={token}
               onChange={(event) => setToken(event.target.value)}
             />
@@ -139,7 +142,6 @@ function AccountEntry() {
               <input
                 id="username"
                 autoComplete="username"
-                style={{ width: "100%" }}
                 value={username}
                 onChange={(event) => setUsername(event.target.value)}
               />
@@ -152,7 +154,6 @@ function AccountEntry() {
                 id="password"
                 type="password"
                 autoComplete="current-password"
-                style={{ width: "100%" }}
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
               />
@@ -164,7 +165,6 @@ function AccountEntry() {
                   id="new-password"
                   type="password"
                   autoComplete="new-password"
-                  style={{ width: "100%" }}
                   value={newPassword}
                   onChange={(event) => setNewPassword(event.target.value)}
                 />
@@ -173,7 +173,7 @@ function AccountEntry() {
           </>
         )}
 
-        <button disabled={busy} style={{ width: "100%" }}>
+        <button disabled={busy}>
           {busy ? "Signing in…" : "Sign in"}
         </button>
       </form>

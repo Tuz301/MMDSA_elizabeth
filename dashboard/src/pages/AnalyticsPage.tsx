@@ -10,11 +10,13 @@
  * limits; red stays reserved for the worklists.
  */
 
-import { useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import {
+  createContext, useContext, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode,
+} from "react";
 
 import { useFacilityMonths } from "../api/hooks";
 import type { FacilityMonths } from "../api/types";
-import { Empty, Loading, LoadProblem } from "../components/ui";
+import { Empty, FilterChips, Loading, LoadProblem } from "../components/ui";
 import hexes from "../data/lgaHexes.json";
 import {
   betaPrior, binomialLimit, fitMonthlyCounts, overdispersion, shrink,
@@ -31,6 +33,11 @@ const INDICATORS = {
 } as const satisfies Record<string, { label: string; top: Counts; bottom: Counts; unit: string }>;
 
 type Indicator = keyof typeof INDICATORS;
+const CHOICES = [
+  ["verified", "Visits verified"],
+  ["attended", "Tests attended"],
+  ["linked", "On treatment"],
+] as const satisfies readonly (readonly [Indicator, string])[];
 
 /** Fewer sites than this and a comparison between them says nothing. */
 const MIN_SITES = 5;
@@ -45,7 +52,6 @@ export function AnalyticsPage() {
   return (
     <>
       <h1>Analytics</h1>
-      <p className="subtitle">Which sites differ by more than chance, over the last 24 complete months.</p>
       <LoadProblem query={query} />
       {query.data ? <Analysis data={query.data} /> : !query.error && <Loading what="analytics" />}
     </>
@@ -133,15 +139,8 @@ function Analysis({ data }: { data: FacilityMonths }) {
 
   return (
     <div className="analytics">
+      <FilterChips label="Compare sites on" options={CHOICES} value={indicator} onChange={setIndicator} />
       <div className="toolbar">
-        <div>
-          <label htmlFor="indicator">Compare sites on</label>
-          <select id="indicator" value={indicator} onChange={(e) => setIndicator(e.target.value as Indicator)}>
-            {Object.entries(INDICATORS).map(([key, value]) => (
-              <option key={key} value={key}>{value.label}</option>
-            ))}
-          </select>
-        </div>
         {(["From", "To"] as const).map((name, end) => (
           <div key={name}>
             <label htmlFor={`month-${end}`}>{name}</label>
@@ -174,7 +173,7 @@ function Analysis({ data }: { data: FacilityMonths }) {
             Clear all
           </button>
         ) : (
-          <span className="subtle-text">Click sites or areas in any panel to add them. Drag across the monthly chart to choose months.</span>
+          <span className="subtle-text">Tap a site or an area to focus on it. Drag across the monthly chart to choose months.</span>
         )}
       </div>
 
@@ -224,7 +223,7 @@ function Analysis({ data }: { data: FacilityMonths }) {
 
           <Panel
             title={`${label}, by local government area`}
-            how="Every area is the same size, so a large rural area cannot dominate. Darker means a higher adjusted rate. Click an area to choose its sites, or a state name to choose the state. Dashed areas have no site."
+            how="Every area is the same size, so a large rural area cannot dominate. Darker means a higher adjusted rate. Tap an area to choose its sites, or a state name to choose the state. Dashed areas have no site."
             technique="Equal-area hexagons placed by hand to echo the map, so positions are approximate. Rates are adjusted towards the overall rate as in the next panel."
           >
             <Cartogram sites={model.sites} prior={model.prior!} chosen={chosen} onToggle={toggle} />
@@ -288,7 +287,7 @@ function Chip({ children, onRemove }: { children: ReactNode; onRemove: () => voi
 
 function Figure({ label, value, note, warn }: { label: string; value: string; note: string; warn?: boolean }) {
   return (
-    <div className={`card stat ${warn ? "warn" : ""}`}>
+    <div className={`stat ${warn ? "warn" : ""}`}>
       <div className="stat-label">{label}</div>
       <div className="stat-value">{value}</div>
       <div className="stat-note">{note}</div>
@@ -299,12 +298,21 @@ function Figure({ label, value, note, warn }: { label: string; value: string; no
 function Panel({ title, how, technique, control, children }: {
   title: string; how: string; technique?: string; control?: ReactNode; children: ReactNode;
 }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(860);
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.max(280, Math.round(entry.contentRect.width))));
+    observer.observe(box.current!);
+    return () => observer.disconnect();
+  }, []);
   return (
-    <section className="card panel">
+    <section className="panel">
       <h2>{title}</h2>
       <p className="how">{how}</p>
       {control}
-      <div className="chart">{children}</div>
+      <div className="chart" ref={box}>
+        <ChartWidth.Provider value={width}>{children}</ChartWidth.Provider>
+      </div>
       {technique && (
         <details><summary>How this is worked out</summary><p>{technique}</p></details>
       )}
@@ -320,9 +328,11 @@ const operable = (label: string, pressed: boolean, act: () => void) => ({
   },
 });
 
-const W = 860;
-const LEFT = 48;
-const RIGHT = W - 16;
+/** One chart unit is one pixel, so text keeps its size on every screen. */
+const ChartWidth = createContext(860);
+/** Below this width a chart uses its phone layout. */
+const NARROW = 560;
+const LEFT = 56;
 const span = (low: number, high: number, from: number, to: number) => (value: number) =>
   from + ((value - low) / (high - low || 1)) * (to - from);
 
@@ -334,7 +344,9 @@ function niceMax(value: number): number {
 function MonthlyChart({ months, counts, range, onRange }: {
   months: string[]; counts: number[]; range: [number, number]; onRange: (range: [number, number]) => void;
 }) {
-  const H = 240;
+  const W = useContext(ChartWidth);
+  const RIGHT = W - 22;
+  const H = 280;
   const fit = useMemo(
     () => fitMonthlyCounts(counts, months.map((month) => Number(month.slice(5)))),
     [counts, months],
@@ -386,7 +398,7 @@ function MonthlyChart({ months, counts, range, onRange }: {
             <title>{`${monthLabel(months[i])}: ${count} samples${fit ? `, expected ${fit.mean[i].toFixed(0)}` : ""}`}</title>
           </circle>
         ))}
-        {months.map((month, i) => i % 4 === 0 && (
+        {months.map((month, i) => i % (W < NARROW ? 12 : 6) === 0 && (
           <text key={month} x={x(i)} y={H - 8} textAnchor="middle">{monthLabel(month)}</text>
         ))}
       </svg>
@@ -414,6 +426,8 @@ const describeSite = (site: Site, unit: string) =>
 function Funnel({ sites, rate, limit, unit, chosen, onToggle }: Comparison & {
   sites: Site[]; rate: number; limit: (q: number, n: number) => number; unit: string;
 }) {
+  const W = useContext(ChartWidth);
+  const RIGHT = W - 22;
   const H = 360;
   const max = Math.max(...sites.map((site) => site.n)) * 1.05;
   const sizes = Array.from({ length: 80 }, (_, i) => Math.max(1, Math.round(1 + ((max - 1) * i) / 79)));
@@ -462,6 +476,12 @@ function Funnel({ sites, rate, limit, unit, chosen, onToggle }: Comparison & {
   );
 }
 
+/** "Abeokuta North" on two lines. Cut short, two areas would share a name. */
+function inTwoLines(name: string): string[] {
+  const [, first, second] = /^(.*?[ /])(.+)$/.exec(name) ?? [null, name, ""];
+  return [first.trim(), second].filter(Boolean).map((part) => (part.length > 10 ? `${part.slice(0, 9)}…` : part));
+}
+
 function Cartogram({ sites, prior, chosen, onToggle }: Comparison & {
   sites: Site[]; prior: { a: number; b: number };
 }) {
@@ -477,7 +497,7 @@ function Cartogram({ sites, prior, chosen, onToggle }: Comparison & {
   const high = Math.max(...rates.values());
   const states = [...new Map(sites.map((site) => [site.state, site.state_name]))].sort();
   const unplaced = [...areas].filter(([code]) => !layout[code]);
-  const size = 38;
+  const size = 48;
   const wide = size * Math.sqrt(3);
   const points = Array.from({ length: 6 }, (_, i) => {
     const angle = (Math.PI / 3) * i + Math.PI / 6;
@@ -513,10 +533,12 @@ function Cartogram({ sites, prior, chosen, onToggle }: Comparison & {
                       <title>{text}</title>
                       <polygon points={points} fill={`color-mix(in srgb, var(--accent) ${Math.round(depth * 100)}%, var(--card))`}
                         stroke={some ? "var(--ink)" : "none"} strokeWidth={3} />
-                      <text textAnchor="middle" y={-4} fill={depth > 0.75 ? "#fff" : "var(--ink)"} style={{ fontSize: 10 }}>
-                        {area.name.length > 10 ? `${area.name.slice(0, 9)}…` : area.name}
-                      </text>
-                      <text textAnchor="middle" y={12} fill={depth > 0.75 ? "#fff" : "var(--ink)"} style={{ fontSize: 13, fontWeight: 600 }}>
+                      {inTwoLines(area.name).map((part, line, parts) => (
+                        <text key={line} textAnchor="middle" y={(line - parts.length) * 15 + 13} fill={depth > 0.75 ? "#fff" : "var(--ink)"} style={{ fontSize: 14 }}>
+                          {part}
+                        </text>
+                      ))}
+                      <text textAnchor="middle" y={21} fill={depth > 0.75 ? "#fff" : "var(--ink)"} style={{ fontSize: 18, fontWeight: 700 }}>
                         {percent(rate)}
                       </text>
                     </g>
@@ -536,8 +558,12 @@ function Cartogram({ sites, prior, chosen, onToggle }: Comparison & {
 function Shrinkage({ sites, rate, unit, chosen, onToggle }: Comparison & {
   sites: Site[]; rate: number; unit: string;
 }) {
-  const ROW = 20;
-  const left = 250;
+  const W = useContext(ChartWidth);
+  const RIGHT = W - 22;
+  // On a phone the name goes above its line, not beside it.
+  const narrow = W < NARROW;
+  const ROW = narrow ? 56 : 30;
+  const left = narrow ? 20 : 300;
   const H = sites.length * ROW + 34;
   const floor = Math.floor(Math.min(...sites.map((site) => Math.min(site.raw, site.low))) * 4) / 4;
   const x = span(floor, 1, left, RIGHT);
@@ -551,11 +577,11 @@ function Shrinkage({ sites, rate, unit, chosen, onToggle }: Comparison & {
       ))}
       <line x1={x(rate)} x2={x(rate)} y1={4} y2={H - 26} stroke="var(--ink-soft)" strokeWidth={1.5} strokeDasharray="6 4" />
       {sites.map((site, i) => (
-        <g key={site.code} className="mark" transform={`translate(0,${i * ROW + 14})`} opacity={faded(chosen, site.code) ? 0.25 : 1}
+        <g key={site.code} className="mark" transform={`translate(0,${i * ROW + (narrow ? 36 : 14)})`} opacity={faded(chosen, site.code) ? 0.25 : 1}
           {...operable(describeSite(site, unit), chosen.has(site.code), () => onToggle([site.code]))}>
           <title>{describeSite(site, unit)}</title>
-          <rect x={0} y={-ROW / 2} width={W} height={ROW} fill="transparent" />
-          <text x={left - 14} y={4} textAnchor="end">{site.name.replace("Demo Health Centre ", "")} (n = {site.n})</text>
+          <rect x={0} y={narrow ? -36 : -ROW / 2} width={W} height={ROW} fill="transparent" />
+          <text x={narrow ? 0 : left - 14} y={narrow ? -14 : 5} textAnchor={narrow ? "start" : "end"}>{site.name.replace("Demo Health Centre ", "")} (n = {site.n})</text>
           <line x1={x(site.low)} x2={x(site.high)} y1={0} y2={0} stroke="var(--accent)" strokeWidth={2} opacity={0.4} />
           <line x1={x(site.raw)} x2={x(site.mean)} y1={0} y2={0} stroke="var(--ink-soft)" />
           <circle cx={x(site.raw)} r={4} fill="var(--card)" stroke="var(--ink-soft)" strokeWidth={1.5} />

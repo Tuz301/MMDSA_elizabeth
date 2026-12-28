@@ -316,6 +316,8 @@ export interface MetricsSummary {
     visits: number;
     verified_pct: number | null;
     target_pct: number;
+    /** A visit within this distance of the household point is verified. */
+    radius_metres: number;
     verdicts: Partial<Record<LocationStatus, number>>;
   };
   sms: {

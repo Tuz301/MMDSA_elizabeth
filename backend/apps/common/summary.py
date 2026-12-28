@@ -240,6 +240,7 @@ def metrics_summary(request):
                 "visits": visits_total,
                 "verified_pct": pct(verified, visits_total),
                 "target_pct": settings.PROGRAMME["LOCATION_VERIFIED_TARGET_PERCENT"],
+                "radius_metres": settings.PROGRAMME["LOCATION_MATCH_RADIUS_METRES"],
                 # The five-verdict breakdown, because a single percentage
                 # invites reading an unverified visit as misconduct.
                 "verdicts": verdicts,

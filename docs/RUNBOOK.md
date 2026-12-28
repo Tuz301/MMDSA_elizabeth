@@ -62,9 +62,8 @@ acknowledged.
 | 6 hours | Each state supervisor of that state | `threshold_value` plus `escalate_after_hours` |
 
 - The texts accept no reply. The facility supervisor acknowledges the result in
-  MMDSA, on the EID cascade page.
-- To acknowledge the alert only, on the Alerts page, does not stop the text to
-  the state. The result itself must be acknowledged.
+  MMDSA, on the Tests page. The alert has a button that opens the result.
+- The text to the state stops only when the result itself is acknowledged.
 - If the log says "was not texted", no such supervisor with a telephone number
   exists. Create one with `provision_user`.
 - The sender name is MMDSA. Termii must approve it before any text arrives.

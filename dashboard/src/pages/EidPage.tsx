@@ -1,14 +1,15 @@
 /**
- * The EID cascade worklist: samples, appointments, treatment linkage.
+ * Infant tests: samples and results, appointments, treatment linkage.
  *
- * The screen mirrors the cascade the backend measures. Entry and
- * acknowledgement are separate buttons on purpose — the gap between them is
- * the relay delay, the pilot's primary indicator, and the interface must not
- * blur what the measurement depends on. The server orders samples with the
- * oldest unacknowledged positive first, and this screen trusts that order.
+ * The sheet for a sample follows the path the backend measures, like a
+ * delivery. Entry and acknowledgement are separate steps on purpose: the gap
+ * between them is the relay delay, the pilot's primary indicator. The server
+ * orders samples with the oldest unacknowledged positive first, and this
+ * screen trusts that order.
  */
 
 import { useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 
 import {
   useAcknowledgeSample,
@@ -18,27 +19,36 @@ import {
   useEnterResult,
   useLinkages,
   useRegisterSample,
+  useSample,
   useSamples,
   useUpdateLinkage,
 } from "../api/hooks";
 import type { ArtLinkage, EidAppointment, EidSample } from "../api/types";
-import { formatDate, formatDateTime, formatHours, lagosToday, words } from "../lib/format";
 import {
   CodeSearch,
   ErrorBanner,
+  Facts,
   FieldError,
+  FilterChips,
+  Loading,
+  LoadProblem,
   Modal,
+  Sheet,
   StatusPill,
+  type Step,
   Tabs,
+  Tracker,
   useListState,
+  useShown,
   useTab,
   Worklist,
 } from "../components/ui";
+import { ago, formatDate, formatDateTime, formatHours, lagosToday, words } from "../lib/format";
 
 const TABS = [
-  ["samples", "Samples and results"],
+  ["samples", "Results"],
   ["appointments", "Appointments"],
-  ["linkages", "Treatment linkage"],
+  ["linkages", "Treatment"],
 ] as const;
 
 export function EidPage() {
@@ -46,12 +56,8 @@ export function EidPage() {
 
   return (
     <>
-      <h1>EID cascade</h1>
-      <p className="subtitle">
-        Sample collected → result entered → acknowledged → caregiver informed →
-        treatment started. The server records the time of every step.
-      </p>
-      <Tabs label="EID cascade" tabs={TABS} value={tab} onChange={setTab}>
+      <h1>Infant tests</h1>
+      <Tabs label="Infant tests" tabs={TABS} value={tab} onChange={setTab}>
         {tab === "samples" && <SamplesTab />}
         {tab === "appointments" && <AppointmentsTab />}
         {tab === "linkages" && <LinkagesTab />}
@@ -62,167 +68,172 @@ export function EidPage() {
 
 // -- Samples ----------------------------------------------------------------
 
+const SAMPLE_VIEWS = [
+  ["open", "To do"],
+  ["pending", "Waiting for result"],
+  ["all", "All"],
+] as const;
+const SAMPLE_FILTERS: Record<(typeof SAMPLE_VIEWS)[number][0], Record<string, string>> = {
+  open: { needs_action: "true" },
+  pending: { result: "PENDING" },
+  all: {},
+};
+
+/** What this sample waits for, in a few words. */
+function waitsFor(sample: EidSample): string {
+  if (sample.result === "PENDING") return `Sample taken ${formatDate(sample.collected_on)}`;
+  if (!sample.result_acknowledged_at) return `Result entered ${ago(sample.result_entered_at!)}`;
+  if (!sample.caregiver_informed_at) return "Tell the caregiver";
+  return "Complete";
+}
+
 function SamplesTab() {
-  // Finished work stays out of the way until someone asks for it. A positive
-  // result nobody has acknowledged is first in either view.
-  const [view, setView] = useState("open");
-  const list = useListState(view === "open" ? { needs_action: "true" } : {});
+  const [view, setView] = useShown(SAMPLE_VIEWS);
+  const list = useListState(SAMPLE_FILTERS[view]);
   const samples = useSamples(list.params);
-  const acknowledge = useAcknowledgeSample();
-  const caregiverInformed = useCaregiverInformed();
-  const [entering, setEntering] = useState<EidSample | null>(null);
-  const [confirming, setConfirming] = useState<{
-    kind: "acknowledge" | "informed";
-    sample: EidSample;
-  } | null>(null);
+  const [params, setParams] = useSearchParams();
+  const open = params.get("open");
+
+  /** The open sample is part of the address, so an alert can link to it. */
+  function show(id: string | null) {
+    const next = new URLSearchParams(params);
+    if (id) next.set("open", id);
+    else next.delete("open");
+    setParams(next, { replace: id === null });
+  }
 
   return (
     <>
-      <ErrorBanner error={acknowledge.error ?? caregiverInformed.error} />
-      <div className="toolbar">
-        <div>
-          <label htmlFor="sample-view">Show</label>
-          <select
-            id="sample-view"
-            value={view}
-            onChange={(event) => {
-              setView(event.target.value);
-              list.setPage(0);
-            }}
-          >
-            <option value="open">Needs a next step</option>
-            <option value="all">All samples</option>
-          </select>
-        </div>
-        <CodeSearch label="Infant or sample code" onSearch={list.setSearch} />
-      </div>
+      <CodeSearch label="Search infant or sample code" onSearch={list.setSearch} />
+      <FilterChips
+        label="Show"
+        options={SAMPLE_VIEWS}
+        value={view}
+        onChange={(key) => {
+          list.setPage(0);
+          setView(key);
+        }}
+      />
       <Worklist
         label="Samples"
         query={samples}
         list={list}
         empty={
-          view === "open"
-            ? "Every sample is complete, from result to caregiver."
-            : "No samples in your scope yet."
+          {
+            open: "All done. Every result has reached the caregiver.",
+            pending: "No sample is waiting for a result.",
+            all: "No samples yet.",
+          }[view]
         }
-        isUrgent={(sample) => sample.is_unacknowledged_positive}
-        columns={[
-          { head: "Infant", code: true, cell: (sample) => sample.baby_code },
-          { head: "Sample", code: true, cell: (sample) => sample.sample_identifier },
-          { head: "Collected", nowrap: true, cell: (sample) => formatDate(sample.collected_on) },
-          { head: "Result", cell: (sample) => <StatusPill value={sample.result} /> },
-          { head: "Entered", nowrap: true, cell: (sample) => formatDateTime(sample.result_entered_at) },
-          {
-            head: "Relay delay",
-            cell: (sample) =>
-              sample.result_acknowledged_at
-                ? formatHours(sample.hours_entry_to_acknowledgement)
-                : sample.result_entered_at
-                  ? "Running"
-                  : "—",
-          },
-          {
-            head: "Next step",
-            action: true,
-            cell: (sample) => (
-              <NextStep
-                sample={sample}
-                onEnter={() => setEntering(sample)}
-                onAcknowledge={() => setConfirming({ kind: "acknowledge", sample })}
-                onCaregiverInformed={() => setConfirming({ kind: "informed", sample })}
-                busy={acknowledge.isPending || caregiverInformed.isPending}
-              />
-            ),
-          },
-        ]}
+        row={(sample) => ({
+          title: <span className="code">{sample.baby_code}</span>,
+          sub: waitsFor(sample),
+          tag: <StatusPill value={sample.result} />,
+          urgent: sample.is_unacknowledged_positive,
+        })}
+        onOpen={(sample) => show(sample.id)}
       />
-
-      {entering && (
-        <ResultEntryModal sample={entering} onClose={() => setEntering(null)} />
-      )}
-
-      {confirming && (
-        <Modal
-          title={
-            confirming.kind === "acknowledge"
-              ? "Acknowledge this result"
-              : "Caregiver informed"
-          }
-          onClose={() => setConfirming(null)}
-        >
-          <p style={{ marginTop: 0 }}>
-            {confirming.kind === "acknowledge" ? (
-              <>
-                Acknowledge the{" "}
-                <strong>{words(confirming.sample.result).toLowerCase()}</strong> result for{" "}
-                <span className="code">{confirming.sample.baby_code}</span>?
-                The time of acknowledgement is recorded once and cannot be
-                changed.
-              </>
-            ) : (
-              <>
-                Record that the caregiver of{" "}
-                <span className="code">{confirming.sample.baby_code}</span> has
-                been told the result? This is recorded once and cannot be
-                changed.
-              </>
-            )}
-          </p>
-          <div className="actions">
-            <button className="secondary" onClick={() => setConfirming(null)}>
-              Cancel
-            </button>
-            <button
-              disabled={acknowledge.isPending || caregiverInformed.isPending}
-              onClick={() => {
-                const { kind, sample } = confirming;
-                const mutation =
-                  kind === "acknowledge" ? acknowledge : caregiverInformed;
-                mutation.mutate(sample.id, {
-                  onSuccess: () => setConfirming(null),
-                });
-              }}
-            >
-              Confirm
-            </button>
-          </div>
-        </Modal>
+      {open && (
+        <SampleSheet
+          key={open}
+          id={open}
+          known={samples.data?.results.find((sample) => sample.id === open)}
+          onClose={() => show(null)}
+        />
       )}
     </>
   );
 }
 
-function NextStep({
-  sample,
-  onEnter,
-  onAcknowledge,
-  onCaregiverInformed,
-  busy,
+function stepsOf(sample: EidSample): Step[] {
+  const entered = sample.result !== "PENDING";
+  const steps: Step[] = [
+    { name: "Sample taken", done: formatDate(sample.collected_on) },
+    {
+      name: "Result entered",
+      done: entered ? formatDateTime(sample.result_entered_at) : undefined,
+    },
+    {
+      name: "Acknowledged",
+      done: sample.result_acknowledged_at
+        ? `After ${formatHours(sample.hours_entry_to_acknowledgement)}`
+        : undefined,
+    },
+    {
+      name: "Caregiver told",
+      done: sample.caregiver_informed_at ? formatDateTime(sample.caregiver_informed_at) : undefined,
+    },
+  ];
+  // Whether treatment has started is recorded on the Treatment tab.
+  if (sample.result === "POSITIVE") steps.push({ name: "Start treatment" });
+  return steps;
+}
+
+function SampleSheet({
+  id,
+  known,
+  onClose,
 }: {
-  sample: EidSample;
-  onEnter: () => void;
-  onAcknowledge: () => void;
-  onCaregiverInformed: () => void;
-  busy: boolean;
+  id: string;
+  known?: EidSample;
+  onClose: () => void;
 }) {
-  if (sample.result === "PENDING") {
-    return <button className="secondary" onClick={onEnter}>Enter result</button>;
-  }
-  if (!sample.result_acknowledged_at) {
+  const query = useSample(id, known);
+  const acknowledge = useAcknowledgeSample();
+  const caregiverInformed = useCaregiverInformed();
+  const [entering, setEntering] = useState(false);
+  const sample = query.data;
+
+  if (!sample) {
     return (
-      <button disabled={busy} onClick={onAcknowledge}>
-        Acknowledge
-      </button>
+      <Sheet title="Sample" onClose={onClose}>
+        {query.error ? <LoadProblem query={query} /> : <Loading rows={3} what="the sample" />}
+      </Sheet>
     );
   }
-  if (!sample.caregiver_informed_at) {
-    return (
-      <button className="secondary" disabled={busy} onClick={onCaregiverInformed}>
-        Caregiver informed
-      </button>
-    );
+  if (entering) {
+    return <ResultEntryModal sample={sample} onClose={() => setEntering(false)} />;
   }
-  return <span className="pill ok">Complete</span>;
+  return (
+    <Sheet title={<span className="code">{sample.baby_code}</span>} onClose={onClose}>
+      <p className="tags"><StatusPill value={sample.result} /></p>
+      <Tracker steps={stepsOf(sample)} />
+      <Facts
+        items={[
+          ["Sample", <span className="code">{sample.sample_identifier}</span>],
+          ["Laboratory", sample.laboratory_name],
+          ["Laboratory date", formatDate(sample.result_issued_on)],
+        ]}
+      />
+      <LoadProblem query={query} />
+      <ErrorBanner error={acknowledge.error ?? caregiverInformed.error} />
+      {sample.result === "PENDING" ? (
+        <div className="sheet-actions">
+          <button onClick={() => setEntering(true)}>Enter result</button>
+        </div>
+      ) : !sample.result_acknowledged_at ? (
+        <div className="sheet-actions">
+          <p>The time is recorded once and cannot be changed.</p>
+          <button disabled={acknowledge.isPending} onClick={() => acknowledge.mutate(id)}>
+            I have seen this result
+          </button>
+        </div>
+      ) : !sample.caregiver_informed_at ? (
+        <div className="sheet-actions">
+          <p>The time is recorded once and cannot be changed.</p>
+          <button disabled={caregiverInformed.isPending} onClick={() => caregiverInformed.mutate(id)}>
+            The caregiver has been told
+          </button>
+        </div>
+      ) : (
+        sample.result === "POSITIVE" && (
+          <div className="sheet-actions">
+            <Link className="button" to="/eid?tab=linkages">Go to treatment</Link>
+          </div>
+        )
+      )}
+    </Sheet>
+  );
 }
 
 function ResultEntryModal({
@@ -239,11 +250,6 @@ function ResultEntryModal({
 
   return (
     <Modal title={`Enter result for ${sample.baby_code}`} onClose={onClose}>
-      <p style={{ marginTop: 0, color: "var(--ink-soft)" }}>
-        Entering the result starts the acknowledgement clock. Acknowledge is a
-        separate step: the gap between the two is the relay delay the pilot
-        measures.
-      </p>
       <ErrorBanner error={enter.error} />
       <div className="field">
         <label htmlFor="result">Laboratory result</label>
@@ -277,7 +283,7 @@ function ResultEntryModal({
           onChange={(event) => setLaboratory(event.target.value)}
         />
       </div>
-      <div className="actions">
+      <div className="sheet-actions">
         <button className="secondary" onClick={onClose}>Cancel</button>
         <button
           disabled={!issuedOn || enter.isPending}
@@ -302,89 +308,85 @@ function ResultEntryModal({
 
 // -- Appointments -----------------------------------------------------------
 
-const APPOINTMENT_VIEWS: [string, string, Record<string, string>][] = [
-  ["overdue", "Overdue", { overdue: "true" }],
-  ["upcoming", "Scheduled", { status__in: "SCHEDULED,RESCHEDULED" }],
-  ["missed", "Missed", { status: "MISSED" }],
-];
+const APPOINTMENT_VIEWS = [
+  ["overdue", "Overdue"],
+  ["upcoming", "Scheduled"],
+  ["missed", "Missed"],
+] as const;
+const APPOINTMENT_FILTERS: Record<(typeof APPOINTMENT_VIEWS)[number][0], Record<string, string>> = {
+  overdue: { overdue: "true" },
+  upcoming: { status__in: "SCHEDULED,RESCHEDULED" },
+  missed: { status: "MISSED" },
+};
+
+const daysOverdue = (days: number) => `${days} day${days === 1 ? "" : "s"} overdue`;
 
 function AppointmentsTab() {
-  const [view, setView] = useState("overdue");
-  const filters =
-    APPOINTMENT_VIEWS.find(([key]) => key === view)?.[2] ?? {};
-  const list = useListState(filters);
+  const [view, setView] = useShown(APPOINTMENT_VIEWS);
+  const list = useListState(APPOINTMENT_FILTERS[view]);
   const appointments = useAppointments(list.params);
   const act = useAppointmentAction();
+  const [open, setOpen] = useState<EidAppointment | null>(null);
   const [recordingSample, setRecordingSample] = useState<EidAppointment | null>(null);
   const [rescheduling, setRescheduling] = useState<EidAppointment | null>(null);
   const [confirmingMissed, setConfirmingMissed] = useState<EidAppointment | null>(null);
 
+  /** One sheet at a time: the action replaces the details. */
+  function start(begin: (appointment: EidAppointment) => void) {
+    if (open) begin(open);
+    setOpen(null);
+  }
+
   return (
     <>
-      <ErrorBanner error={act.error} />
-      <div className="toolbar">
-        <div>
-          <label htmlFor="appointment-view">Show</label>
-          <select
-            id="appointment-view"
-            value={view}
-            onChange={(event) => {
-              setView(event.target.value);
-              list.setPage(0);
-            }}
-          >
-            {APPOINTMENT_VIEWS.map(([key, label]) => (
-              <option key={key} value={key}>{label}</option>
-            ))}
-          </select>
-        </div>
-        <CodeSearch label="Infant code" onSearch={list.setSearch} />
-      </div>
+      <CodeSearch label="Search infant code" onSearch={list.setSearch} />
+      <FilterChips
+        label="Show"
+        options={APPOINTMENT_VIEWS}
+        value={view}
+        onChange={(key) => {
+          list.setPage(0);
+          setView(key);
+        }}
+      />
       <Worklist
         label="Appointments"
         query={appointments}
         list={list}
-        empty={
-          view === "overdue"
-            ? "No overdue appointments. That is the goal."
-            : "Nothing in this view."
-        }
-        isUrgent={(appointment) => appointment.days_overdue > 0}
-        columns={[
-          { head: "Infant", code: true, cell: (appointment) => appointment.infant },
-          { head: "Test", cell: (appointment) => words(appointment.milestone) },
-          { head: "Due", nowrap: true, cell: (appointment) => formatDate(appointment.due_date) },
-          { head: "Days overdue", cell: (appointment) => appointment.days_overdue || "—" },
-          { head: "Status", cell: (appointment) => <StatusPill value={appointment.status} /> },
-          {
-            head: "Record",
-            action: true,
-            cell: (appointment) => (
-              <div className="row-actions">
-                {["SCHEDULED", "RESCHEDULED"].includes(appointment.status) && (
-                  <>
-                    <button className="secondary" onClick={() => setRecordingSample(appointment)}>
-                      Record sample
-                    </button>
-                    <button
-                      className="subtle"
-                      disabled={act.isPending}
-                      onClick={() => setConfirmingMissed(appointment)}
-                    >
-                      Missed
-                    </button>
-                  </>
-                )}
-                {["SCHEDULED", "RESCHEDULED", "MISSED"].includes(appointment.status) && (
-                  <button className="subtle" onClick={() => setRescheduling(appointment)}>
-                    Reschedule
-                  </button>
-                )}
-              </div>
-            ),
-          },
-        ]}
+        empty={view === "overdue" ? "No overdue appointments. That is the goal." : "Nothing here."}
+        row={(appointment) => ({
+          title: <span className="code">{appointment.infant}</span>,
+          sub: `${words(appointment.milestone)} test, ${
+            appointment.days_overdue > 0
+              ? daysOverdue(appointment.days_overdue)
+              : formatDate(appointment.due_date)
+          }`,
+          urgent: appointment.days_overdue > 0,
+        })}
+        onOpen={setOpen}
       />
+
+      {open && (
+        <Sheet title={<span className="code">{open.infant}</span>} onClose={() => setOpen(null)}>
+          <p className="tags"><StatusPill value={open.status} /></p>
+          <Facts
+            items={[
+              ["Test", words(open.milestone)],
+              ["Due", formatDate(open.due_date)],
+              ["Late", open.days_overdue > 0 ? daysOverdue(open.days_overdue) : null],
+            ]}
+          />
+          <div className="sheet-actions">
+            <button className="secondary" onClick={() => start(setRescheduling)}>Reschedule</button>
+            {open.status !== "MISSED" && (
+              <>
+                <button className="secondary" onClick={() => start(setConfirmingMissed)}>Missed</button>
+                <button onClick={() => start(setRecordingSample)}>Record sample</button>
+              </>
+            )}
+          </div>
+        </Sheet>
+      )}
 
       {recordingSample && (
         <RegisterSampleModal
@@ -402,14 +404,14 @@ function AppointmentsTab() {
 
       {confirmingMissed && (
         <Modal title="Mark this appointment missed" onClose={() => setConfirmingMissed(null)}>
-          <p style={{ marginTop: 0 }}>
+          <p>
             Mark the{" "}
             {words(confirmingMissed.milestone).toLowerCase()} test
             for <span className="code">{confirmingMissed.infant}</span> as
-            missed? The engine will prompt a follow-up, and the appointment can
-            be rescheduled afterwards.
+            missed? You can reschedule it afterwards.
           </p>
-          <div className="actions">
+          <ErrorBanner error={act.error} />
+          <div className="sheet-actions">
             <button className="secondary" onClick={() => setConfirmingMissed(null)}>
               Cancel
             </button>
@@ -448,11 +450,8 @@ function RegisterSampleModal({
       title={`Record the sample for ${appointment.infant}`}
       onClose={onClose}
     >
-      <p style={{ marginTop: 0, color: "var(--ink-soft)" }}>
-        Attendance is recorded through the sample: registering the dried
-        blood spot marks the{" "}
-        {words(appointment.milestone).toLowerCase()} appointment
-        attended and starts the laboratory clock.
+      <p>
+        This also marks the {words(appointment.milestone).toLowerCase()} appointment attended.
       </p>
       <ErrorBanner error={register.error} />
       <div className="field">
@@ -482,7 +481,7 @@ function RegisterSampleModal({
           onChange={(event) => setLaboratory(event.target.value)}
         />
       </div>
-      <div className="actions">
+      <div className="sheet-actions">
         <button className="secondary" onClick={onClose}>Cancel</button>
         <button
           disabled={!sampleId.trim() || !collectedOn || register.isPending}
@@ -527,7 +526,7 @@ function RescheduleModal({
           onChange={(event) => setDueDate(event.target.value)}
         />
       </div>
-      <div className="actions">
+      <div className="sheet-actions">
         <button className="secondary" onClick={onClose}>Cancel</button>
         <button
           disabled={!dueDate || act.isPending}
@@ -561,34 +560,22 @@ function LinkagesTab() {
 
   return (
     <>
-      <p className="subtitle">
-        Every infant here has a positive result and is not yet on treatment,
-        including where the caregiver declined or could not be reached. Days
-        outstanding counts from the laboratory issue date. A red row is past 14 days.
-      </p>
-      <div className="toolbar">
-        <CodeSearch label="Infant code" onSearch={list.setSearch} />
-      </div>
+      <CodeSearch label="Search infant code" onSearch={list.setSearch} />
       <Worklist
         label="Infants awaiting treatment"
         query={linkages}
         list={list}
-        empty="No infant is awaiting treatment linkage."
-        isUrgent={(linkage) => (linkage.days_outstanding ?? 0) > 14}
-        columns={[
-          { head: "Infant", code: true, cell: (linkage) => linkage.infant },
-          { head: "Days outstanding", cell: (linkage) => linkage.days_outstanding ?? "—" },
-          { head: "Status", cell: (linkage) => <StatusPill value={linkage.status} /> },
-          {
-            head: "Record",
-            action: true,
-            cell: (linkage) => (
-              <button className="secondary" onClick={() => setRecording(linkage)}>
-                Record outcome
-              </button>
-            ),
-          },
-        ]}
+        empty="No infant is waiting for treatment."
+        row={(linkage) => ({
+          title: <span className="code">{linkage.infant}</span>,
+          sub:
+            linkage.days_outstanding === null
+              ? "No laboratory date"
+              : `Waiting ${linkage.days_outstanding} days`,
+          tag: linkage.status === "PENDING" ? undefined : <StatusPill value={linkage.status} />,
+          urgent: (linkage.days_outstanding ?? 0) > 14,
+        })}
+        onOpen={setRecording}
       />
       {recording && (
         <LinkageModal linkage={recording} onClose={() => setRecording(null)} />
@@ -608,13 +595,13 @@ function LinkageModal({
   const [status, setStatus] = useState("STARTED");
   const [startDate, setStartDate] = useState("");
   const [regimen, setRegimen] = useState("");
-  const [barrierNote, setBarrierNote] = useState("");
+  const [barrierNote, setBarrierNote] = useState(linkage.barrier_note ?? "");
 
   const needsDate = status === "STARTED";
   const needsNote = status === "REFUSED" || status === "UNREACHABLE";
 
   return (
-    <Modal title={`Treatment linkage for ${linkage.infant}`} onClose={onClose}>
+    <Modal title={`Treatment for ${linkage.infant}`} onClose={onClose}>
       <ErrorBanner error={update.error} />
       <div className="field">
         <label htmlFor="linkage-status">What happened</label>
@@ -656,19 +643,19 @@ function LinkageModal({
       {needsNote && (
         <div className="field">
           <label htmlFor="barrier-note">
-            Why linkage has not happened. Read at the monthly review.
+            Why has treatment not started?
           </label>
           <textarea
             id="barrier-note"
             rows={3}
-            style={{ width: "100%" }}
+           
             value={barrierNote}
             onChange={(event) => setBarrierNote(event.target.value)}
           />
           <FieldError error={update.error} field="barrier_note" />
         </div>
       )}
-      <div className="actions">
+      <div className="sheet-actions">
         <button className="secondary" onClick={onClose}>Cancel</button>
         <button
           disabled={

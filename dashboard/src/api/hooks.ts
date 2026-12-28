@@ -109,6 +109,16 @@ export function useSamples(filters: Record<string, string | undefined>) {
   });
 }
 
+/** One sample. The row that was tapped shows at once, and is then refreshed. */
+export function useSample(id: string | null, known?: EidSample) {
+  return useQuery({
+    queryKey: ["samples", "one", id],
+    queryFn: () => api.get<EidSample>(`/api/v1/eid/samples/${id}/`),
+    enabled: id !== null,
+    placeholderData: known,
+  });
+}
+
 export function useAppointments(filters: Record<string, string | undefined>) {
   return useQuery({
     queryKey: ["appointments", filters],

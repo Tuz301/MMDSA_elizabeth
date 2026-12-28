@@ -11,7 +11,6 @@ import { asCode, words } from "../lib/format";
 import { OverviewPage } from "../pages/OverviewPage";
 
 type Row = { id: string };
-const columns = [{ head: "Infant", cell: (row: Row) => row.id }];
 
 function List({ query }: { query: Partial<UseQueryResult<Paginated<Row>>> }) {
   return (
@@ -20,7 +19,8 @@ function List({ query }: { query: Partial<UseQueryResult<Paginated<Row>>> }) {
       query={{ refetch: vi.fn(), error: null, ...query } as UseQueryResult<Paginated<Row>>}
       list={useListState()}
       empty="No infant is awaiting treatment."
-      columns={columns}
+      row={(item) => ({ title: item.id, sub: "" })}
+      onOpen={() => undefined}
     />
   );
 }

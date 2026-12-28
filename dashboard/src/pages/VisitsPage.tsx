@@ -1,5 +1,5 @@
 /**
- * Home visits: the review queue and the sync backlog.
+ * Home visits: the review queue, unusual patterns and the sync backlog.
  *
  * The wording carries the programme's rule: an unverified visit is a prompt
  * for a conversation, never a finding of misconduct. The review reason the
@@ -13,29 +13,30 @@ import { useOutletContext } from "react-router-dom";
 import {
   useAnomalies,
   useAnomalyDisposition,
+  useMetricsSummary,
   useReviewVisit,
   useSyncBatches,
   useVisits,
 } from "../api/hooks";
-import type { GeospatialAnomaly, HomeVisit, Me } from "../api/types";
-import { formatDate, formatDateTime, words } from "../lib/format";
+import type { GeospatialAnomaly, HomeVisit, Me, SyncBatch } from "../api/types";
 import {
   CodeSearch,
-  type Column,
   ErrorBanner,
-  Modal,
+  Facts,
+  Sheet,
   StatusPill,
   Tabs,
   useListState,
   useTab,
   Worklist,
 } from "../components/ui";
+import { formatDate, formatDateTime, words } from "../lib/format";
 
 const TABS = [
-  ["review", "Needs review"],
-  ["all", "All visits"],
-  ["anomalies", "Anomalies"],
-  ["sync", "Handset sync"],
+  ["review", "Review"],
+  ["all", "All"],
+  ["anomalies", "Patterns"],
+  ["sync", "Phones"],
 ] as const;
 
 export function VisitsPage() {
@@ -45,16 +46,16 @@ export function VisitsPage() {
   return (
     <>
       <h1>Home visits</h1>
-      <p className="subtitle">
-        The location verdict is computed on the server. A flagged visit is
-        usually genuine: a wrong household point, or a weak signal under a roof.
-      </p>
-
       <Tabs label="Home visits" tabs={TABS} value={tab} onChange={setTab}>
         {tab === "review" && (
-          <VisitsTable key="review" filters={{ pending_review: "true" }} me={me} reviewMode />
+          <VisitList
+            key="review"
+            filters={{ pending_review: "true" }}
+            empty="No visits are waiting for review."
+            me={me}
+          />
         )}
-        {tab === "all" && <VisitsTable key="all" filters={{}} me={me} />}
+        {tab === "all" && <VisitList key="all" filters={{}} empty="No visits yet." me={me} />}
         {tab === "anomalies" && <AnomaliesTab me={me} />}
         {tab === "sync" && <SyncTab />}
       </Tabs>
@@ -62,218 +63,217 @@ export function VisitsPage() {
   );
 }
 
-function VisitsTable({
+function VisitList({
   filters,
+  empty,
   me,
-  reviewMode = false,
 }: {
   filters: Record<string, string>;
+  empty: string;
   me: Me;
-  reviewMode?: boolean;
 }) {
   const list = useListState(filters);
   const visits = useVisits(list.params);
-  const review = useReviewVisit();
-  const [reviewing, setReviewing] = useState<HomeVisit | null>(null);
-  const [outcome, setOutcome] = useState("");
-
-  const columns: Column<HomeVisit>[] = [
-    { head: "Date", nowrap: true, cell: (visit) => formatDate(visit.visit_date) },
-    { head: "Client", code: true, cell: (visit) => visit.client },
-    { head: "Mentor mother", code: true, cell: (visit) => visit.mentor_mother },
-    { head: "Purpose", cell: (visit) => words(visit.purpose) },
-    { head: "Result", cell: (visit) => words(visit.result) },
-    {
-      head: "Location",
-      cell: (visit) => (
-        <>
-          <StatusPill value={visit.location_status} />
-          {visit.distance_from_household_metres !== null && (
-            <div className="detail">
-              {Math.round(visit.distance_from_household_metres).toLocaleString("en-NG")} m from
-              household
-            </div>
-          )}
-        </>
-      ),
-    },
-    {
-      head: reviewMode ? "Why flagged" : "Review",
-      cell: (visit) =>
-        reviewMode
-          ? visit.review_reason
-          : visit.reviewed_at
-            ? `${visit.review_outcome} (${formatDate(visit.reviewed_at)})`
-            : visit.flagged_for_review
-              ? "Awaiting review"
-              : "—",
-    },
-  ];
-  if (reviewMode && me.may_enter_clinical_data) {
-    columns.push({
-      head: "Record",
-      action: true,
-      cell: (visit) => (
-        <button
-          className="secondary"
-          onClick={() => {
-            setOutcome("");
-            setReviewing(visit);
-          }}
-        >
-          Record review
-        </button>
-      ),
-    });
-  }
+  const [open, setOpen] = useState<HomeVisit | null>(null);
 
   return (
     <>
-      <div className="toolbar">
-        <CodeSearch label="Client or staff code" onSearch={list.setSearch} />
-      </div>
+      <CodeSearch label="Search client or staff code" onSearch={list.setSearch} />
       <Worklist
-        label={reviewMode ? "Visits to review" : "Home visits"}
+        label="Home visits"
         query={visits}
         list={list}
-        empty={reviewMode ? "No visits are waiting for review." : "No visits in your scope yet."}
-        columns={columns}
+        empty={empty}
+        row={(visit) => ({
+          title: <span className="code">{visit.client}</span>,
+          sub: `${words(visit.purpose)}, ${formatDate(visit.visit_date)}`,
+          tag: <StatusPill value={visit.location_status} />,
+        })}
+        onOpen={setOpen}
       />
+      {open && <VisitSheet visit={open} me={me} onClose={() => setOpen(null)} />}
+    </>
+  );
+}
 
-      {reviewing && (
-        <Modal title="Record the review" onClose={() => setReviewing(null)}>
-          <p style={{ marginTop: 0, color: "var(--ink-soft)" }}>
-            {reviewing.review_reason ||
-              "Speak with the mentor mother first. An unverified visit is usually genuine."}
-          </p>
+function VisitSheet({ visit, me, onClose }: { visit: HomeVisit; me: Me; onClose: () => void }) {
+  const review = useReviewVisit();
+  const radius = useMetricsSummary().data?.location_verification.radius_metres;
+  const [outcome, setOutcome] = useState("");
+  const distance = visit.distance_from_household_metres;
+  const mayReview =
+    visit.flagged_for_review && !visit.reviewed_at && me.may_enter_clinical_data;
+
+  return (
+    <Sheet
+      title={<span className="code">{visit.client}</span>}
+      onClose={onClose}
+      keep={outcome.trim() !== ""}
+    >
+      <p className="tags"><StatusPill value={visit.location_status} /></p>
+      {distance !== null && radius !== undefined && (
+        <DistanceMap metres={distance} radius={radius} />
+      )}
+      {/* With the picture above, the server's sentence would say it twice. */}
+      {mayReview && <p>{distance === null ? visit.review_reason : "Check that the household point is correct."}</p>}
+      <Facts
+        items={[
+          ["Visit", `${words(visit.purpose)}, ${formatDate(visit.visit_date)}`],
+          ["Result", words(visit.result)],
+          ["Mentor mother", <span className="code">{visit.mentor_mother}</span>],
+          ["Reviewed", visit.reviewed_at ? formatDate(visit.reviewed_at) : null],
+          ["What was found", visit.review_outcome],
+        ]}
+      />
+      {mayReview && (
+        <>
           <ErrorBanner error={review.error} />
           <div className="field">
-            <label htmlFor="review-outcome">What you found</label>
+            <label htmlFor="review-outcome">Speak with her first. What did you find?</label>
             <textarea
               id="review-outcome"
               rows={3}
-              style={{ width: "100%" }}
               value={outcome}
               onChange={(event) => setOutcome(event.target.value)}
             />
           </div>
-          <div className="actions">
-            <button className="secondary" onClick={() => setReviewing(null)}>
-              Cancel
-            </button>
+          <div className="sheet-actions">
             <button
               disabled={!outcome.trim() || review.isPending}
               onClick={() =>
                 review.mutate(
-                  { id: reviewing.id, review_outcome: outcome.trim() },
-                  { onSuccess: () => setReviewing(null) },
+                  { id: visit.id, review_outcome: outcome.trim() },
+                  { onSuccess: onClose },
                 )
               }
             >
               Save review
             </button>
           </div>
-        </Modal>
+        </>
       )}
-    </>
+    </Sheet>
   );
 }
+
+/**
+ * How far the visit was from the household point, against the allowed circle.
+ *
+ * Not a street map, on purpose. Map tiles come from another company, and a
+ * request for the tiles around a household tells that company where it is. The
+ * server sends the distance and never the direction.
+ */
+function DistanceMap({ metres, radius }: { metres: number; radius: number }) {
+  const inside = metres <= radius;
+  const W = 340;
+  const H = 180;
+  const home = { x: inside ? W / 2 : 96, y: H / 2 };
+  // To scale, until the visit is so far away that the circle would vanish.
+  const far = Math.max(metres, radius);
+  const scale = Math.min(72 / radius, (W - home.x - 34) / far);
+  const circle = Math.max(26, radius * scale);
+  const visit = home.x + (inside ? metres * scale : Math.max(circle + 24, metres * scale));
+  const words = `${Math.round(metres).toLocaleString("en-NG")} m`;
+  return (
+    <figure className="distance">
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`The visit was ${words} from the household point. The limit is ${radius} m.`}>
+        <circle cx={home.x} cy={home.y} r={circle} className="allowed" />
+        <line x1={home.x} x2={visit} y1={home.y} y2={home.y} />
+        <path d="M-10,2 L0,-8 L10,2 M-7,0 V9 H7 V0" transform={`translate(${home.x},${home.y})`} className="house" />
+        <g transform={`translate(${visit},${home.y})`} className={inside ? "visit ok" : "visit"}>
+          <path d="M0,0 C-13,-14 -13,-34 0,-34 C13,-34 13,-14 0,0 Z" />
+          <circle cy="-22" r="5" />
+        </g>
+      </svg>
+      <figcaption>
+        <strong>{words}</strong> from the household point. The limit is {radius} m.
+      </figcaption>
+    </figure>
+  );
+}
+
+const FOUND = [
+  ["EXPLAINED", "There is an innocent explanation"],
+  ["DATA_CORRECTED", "The data was wrong"],
+  ["ESCALATED", "Refer to the programme manager"],
+] as const;
 
 function AnomaliesTab({ me }: { me: Me }) {
   const list = useListState({ disposition: "OPEN" });
   const anomalies = useAnomalies(list.params);
   const disposition = useAnomalyDisposition();
-  const [reviewing, setReviewing] = useState<GeospatialAnomaly | null>(null);
-  const [kind, setKind] = useState("EXPLAINED");
+  const [open, setOpen] = useState<GeospatialAnomaly | null>(null);
+  const [kind, setKind] = useState<string>("EXPLAINED");
   const [note, setNote] = useState("");
-  const columns: Column<GeospatialAnomaly>[] = [
-    { head: "Date", nowrap: true, cell: (anomaly) => formatDate(anomaly.detected_for_date) },
-    { head: "Mentor mother", code: true, cell: (anomaly) => anomaly.mentor_mother },
-    { head: "Pattern", cell: (anomaly) => words(anomaly.kind) },
-    { head: "Confidence", cell: (anomaly) => words(anomaly.confidence) },
-    { head: "What was measured", cell: (anomaly) => anomaly.detail },
-  ];
-  if (me.may_enter_clinical_data) {
-    columns.push({
-      head: "Record",
-      action: true,
-      cell: (anomaly) => (
-        <button
-          className="secondary"
-          onClick={() => {
-            setKind("EXPLAINED");
-            setNote("");
-            setReviewing(anomaly);
-          }}
-        >
-          Record review
-        </button>
-      ),
-    });
+
+  function show(anomaly: GeospatialAnomaly | null) {
+    setKind("EXPLAINED");
+    setNote("");
+    setOpen(anomaly);
   }
 
   return (
     <>
-      <p className="subtitle">
-        A pattern the detection job noticed across visits. An anomaly is a
-        prompt for a conversation with the mentor mother, never a finding of
-        misconduct.
-      </p>
+      <p className="lead-in">A pattern is a reason to talk with her, never a finding against her.</p>
       <Worklist
-        label="Anomalies"
+        label="Patterns"
         query={anomalies}
         list={list}
-        empty="No anomalies are waiting for review."
-        columns={columns}
+        empty="No patterns are waiting for review."
+        row={(anomaly) => ({
+          title: words(anomaly.kind),
+          sub: `${anomaly.mentor_mother}, ${formatDate(anomaly.detected_for_date)}`,
+        })}
+        onOpen={show}
       />
-
-      {reviewing && (
-        <Modal title="Record the conversation" onClose={() => setReviewing(null)}>
-          <p style={{ marginTop: 0, color: "var(--ink-soft)" }}>{reviewing.detail}</p>
-          <ErrorBanner error={disposition.error} />
-          <div className="field">
-            <label htmlFor="anomaly-disposition">What the conversation found</label>
-            <select
-              id="anomaly-disposition"
-              value={kind}
-              onChange={(event) => setKind(event.target.value)}
-            >
-              <option value="EXPLAINED">An innocent explanation was found</option>
-              <option value="DATA_CORRECTED">The underlying data was wrong</option>
-              <option value="ESCALATED">Refer to the programme manager</option>
-            </select>
-          </div>
-          <div className="field">
-            <label htmlFor="anomaly-note">Notes</label>
-            <textarea
-              id="anomaly-note"
-              rows={3}
-              style={{ width: "100%" }}
-              value={note}
-              onChange={(event) => setNote(event.target.value)}
-            />
-          </div>
-          <div className="actions">
-            <button className="secondary" onClick={() => setReviewing(null)}>
-              Cancel
-            </button>
-            <button
-              disabled={!note.trim() || disposition.isPending}
-              onClick={() =>
-                disposition.mutate(
-                  {
-                    id: reviewing.id,
-                    disposition: kind,
-                    review_note: note.trim(),
-                  },
-                  { onSuccess: () => setReviewing(null) },
-                )
-              }
-            >
-              Save
-            </button>
-          </div>
-        </Modal>
+      {open && (
+        <Sheet title={words(open.kind)} onClose={() => show(null)} keep={note.trim() !== ""}>
+          <p>{open.detail}</p>
+          <Facts
+            items={[
+              ["Mentor mother", <span className="code">{open.mentor_mother}</span>],
+              ["Date", formatDate(open.detected_for_date)],
+              ["Confidence", words(open.confidence)],
+            ]}
+          />
+          {me.may_enter_clinical_data && (
+            <>
+              <ErrorBanner error={disposition.error} />
+              <div className="field">
+                <label htmlFor="anomaly-disposition">What did the conversation find?</label>
+                <select
+                  id="anomaly-disposition"
+                  value={kind}
+                  onChange={(event) => setKind(event.target.value)}
+                >
+                  {FOUND.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="anomaly-note">Notes</label>
+                <textarea
+                  id="anomaly-note"
+                  rows={3}
+                  value={note}
+                  onChange={(event) => setNote(event.target.value)}
+                />
+              </div>
+              <div className="sheet-actions">
+                <button
+                  disabled={!note.trim() || disposition.isPending}
+                  onClick={() =>
+                    disposition.mutate(
+                      { id: open.id, disposition: kind, review_note: note.trim() },
+                      { onSuccess: () => show(null) },
+                    )
+                  }
+                >
+                  Save
+                </button>
+              </div>
+            </>
+          )}
+        </Sheet>
       )}
     </>
   );
@@ -282,32 +282,38 @@ function AnomaliesTab({ me }: { me: Me }) {
 function SyncTab() {
   const list = useListState();
   const batches = useSyncBatches(list.params);
+  const [open, setOpen] = useState<SyncBatch | null>(null);
 
   // No red rows here: a red row naming a person invites the blame framing the
   // programme forbids.
   return (
     <>
-      <p className="subtitle">
-        A handset that has not synchronised holds visit records nobody can act on.
-      </p>
+      <p className="lead-in">Records on a phone that has not sent them cannot help anyone yet.</p>
       <Worklist
-        label="Synchronisation batches"
+        label="Phone uploads"
         query={batches}
         list={list}
-        empty="No synchronisation batches yet."
-        columns={[
-          { head: "When", nowrap: true, cell: (batch) => formatDateTime(batch.created_at) },
-          { head: "User", cell: (batch) => batch.user },
-          { head: "Device", code: true, cell: (batch) => batch.device_id.slice(0, 12) },
-          { head: "Status", cell: (batch) => <StatusPill value={batch.status} /> },
-          { head: "Accepted", cell: (batch) => `${batch.records_accepted} of ${batch.records_submitted}` },
-          { head: "Rejected", cell: (batch) => batch.records_rejected || "—" },
-          {
-            head: "Oldest record",
-            cell: (batch) => (batch.backlog_hours !== null ? `${Math.round(batch.backlog_hours)} h` : "—"),
-          },
-        ]}
+        empty="No uploads yet."
+        row={(batch) => ({
+          title: batch.user,
+          sub: `${batch.records_accepted} of ${batch.records_submitted} records, ${formatDate(batch.created_at)}`,
+          tag: <StatusPill value={batch.status} />,
+        })}
+        onOpen={setOpen}
       />
+      {open && (
+        <Sheet title={open.user} onClose={() => setOpen(null)}>
+          <Facts
+            items={[
+              ["Sent", formatDateTime(open.created_at)],
+              ["Accepted", `${open.records_accepted} of ${open.records_submitted}`],
+              ["Rejected", open.records_rejected],
+              ["Oldest record", open.backlog_hours === null ? null : `${Math.round(open.backlog_hours)} h old`],
+              ["Phone", <span className="code">{open.device_id.slice(0, 12)}</span>],
+            ]}
+          />
+        </Sheet>
+      )}
     </>
   );
 }

@@ -38,6 +38,21 @@ export function formatDateTime(value: string | null | undefined): string {
   }).format(new Date(value));
 }
 
+export function greeting(now: Date = new Date()): string {
+  const hour = Number(
+    new Intl.DateTimeFormat("en-GB", { hour: "2-digit", hour12: false, timeZone: LAGOS }).format(now),
+  );
+  return hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+}
+
+/** "20 h ago" or "3 days ago", for how long something has waited. */
+export function ago(value: string, now: Date = new Date()): string {
+  const hours = Math.max(0, (now.getTime() - new Date(value).getTime()) / 3_600_000);
+  if (hours < 1) return "just now";
+  if (hours < 48) return `${Math.floor(hours)} h ago`;
+  return `${Math.floor(hours / 24)} days ago`;
+}
+
 /** 14:05, in Lagos, from a millisecond timestamp. */
 export function formatTime(value: number): string {
   return new Intl.DateTimeFormat("en-NG", {
