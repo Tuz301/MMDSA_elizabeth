@@ -100,7 +100,11 @@ export async function findPlace(): Promise<Place> {
   await new Promise<void>((done) => {
     const timer = setTimeout(done, LOOK_MS);
     Location.watchPositionAsync(
-      { accuracy: Location.Accuracy.Highest, timeInterval: 1000, distanceInterval: 0 },
+      // Without the last line Google covers the form with its own question, which needs a network.
+      {
+        accuracy: Location.Accuracy.Highest, timeInterval: 1000, distanceInterval: 0,
+        mayShowUserSettingsDialog: false,
+      },
       (reading) => {
         // The phone first repeats an old reading, which can be from her home.
         if (reading.timestamp < started - 60_000) return;

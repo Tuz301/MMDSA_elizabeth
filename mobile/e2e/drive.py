@@ -125,6 +125,10 @@ def visits_on_server() -> int:
 
 def record(purpose: str, result: str) -> None:
     tap(r"^Record a visit$", scroll=True)
+    asked = find(r"^Family CL-|^(Allow|ALLOW)$|While using the app|Google", 30)
+    ok("no box from Google over the form", asked and "Google" not in asked[0])
+    if asked and not asked[0].startswith("Family"):
+        tap("^(Allow|ALLOW)$|While using the app")
     tap(r"^Family CL-")
     time.sleep(1)
     tap(f"^{purpose}$", scroll=True)
@@ -156,11 +160,6 @@ shot("2-home")
 before = visits_on_server()
 network(False)
 record("Routine support", "I met her")
-found = find("Location found|signal is weak|No location|may not use|Location is off|While using|Only this time", 45)
-if found and re.search("While using|Only this time", found[0]):
-    tap("While using|Allow only while|Only this time")
-elif not found:
-    tap("^(Allow|ALLOW)$", wait=3)
 ok("the phone finds its place", find("Location found", 60))
 shot("3-visit")
 tap("^Save visit$")
@@ -263,11 +262,12 @@ log = adb("logcat", "-d", "-v", "brief")
 (OUT / "logcat.txt").write_text(log)
 crashes = [l for l in log.splitlines() if "FATAL EXCEPTION" in l or ("ReactNativeJS" in l and l.startswith("E/"))]
 ok("no crash", not crashes, "\n".join(crashes[:5]))
-ok("nothing private in the log of the phone", not re.search(r"CL-[A-Z]{2}-\d|Demo Client", log))
+private = [l for l in log.splitlines() if re.search(r"CL-[A-Z]{2}-\d|Demo Client", l)]
+ok("nothing private in the log of the phone", not private, "\n".join(private[:12]))
 shown = sh(f"dumpsys package {APP}")
 granted = set(re.findall(r"android\.permission\.(\w+)", shown))
 print("permissions:", sorted(granted))
-ok("asks for nothing it does not need", not granted & {"CAMERA", "READ_CONTACTS", "RECORD_AUDIO", "READ_SMS", "ACCESS_BACKGROUND_LOCATION", "READ_EXTERNAL_STORAGE", "READ_PHONE_STATE"})
+ok("asks for nothing it does not need", not granted & {"CAMERA", "READ_CONTACTS", "RECORD_AUDIO", "READ_SMS", "ACCESS_BACKGROUND_LOCATION", "READ_EXTERNAL_STORAGE", "READ_MEDIA_IMAGES", "READ_PHONE_STATE"})
 print("start time:", re.findall(r"TotalTime: \d+", sh(f"am force-stop {APP}; am start -W -n {APP}/.MainActivity")))
 print("background:", background, "| failed:", bad)
 sys.exit(bool(bad))
