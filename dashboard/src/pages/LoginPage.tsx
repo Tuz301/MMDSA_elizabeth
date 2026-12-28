@@ -8,9 +8,62 @@
 
 import { useState, type FormEvent } from "react";
 
+import type { Role } from "../api/types";
 import { AUTH_MODE, useAuth } from "../auth/AuthContext";
+import { DemoBanner } from "../components/Layout";
+import { ErrorBanner } from "../components/ui";
+
+const DEMO_ROLES: [Role, string, string][] = [
+  ["FACILITY_SUPERVISOR", "Facility supervisor", "One site. Enters and acknowledges results. Start here."],
+  ["MENTOR_MOTHER", "Mentor mother", "Her own clients only. Cannot enter clinical data."],
+  ["LGA_COORDINATOR", "LGA coordinator", "One local government area. Sees codes, never names."],
+  ["STATE_MANAGER", "State programme manager", "One state. Sees codes, never names."],
+  ["SYSTEM_ADMIN", "System administrator", "All sites. Best view of the analytics."],
+];
+
+function DemoEntry() {
+  const { signInWithDemo, authNotice } = useAuth();
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function enter(role: Role) {
+    setBusy(true);
+    setError(null);
+    try {
+      await signInWithDemo(role);
+    } catch (reason) {
+      setError(reason);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <DemoBanner />
+      <div className="login-wrap">
+        <div className="login-card wide">
+          <h1>MMDSA Supervision</h1>
+          <p className="subtitle">Choose a role. Each one sees only what that person would see.</p>
+          <ErrorBanner error={error ?? (authNotice ? new Error(authNotice) : null)} />
+          <div className="role-list">
+            {DEMO_ROLES.map(([role, name, detail]) => (
+              <button key={role} disabled={busy} onClick={() => void enter(role)}>
+                <strong>{name}</strong>
+                <span>{detail}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
 
 export function LoginPage() {
+  return AUTH_MODE === "demo" ? <DemoEntry /> : <AccountEntry />;
+}
+
+function AccountEntry() {
   const { signInWithToken, signInWithCognito, signInWithSession, authNotice } =
     useAuth();
   const [username, setUsername] = useState("");

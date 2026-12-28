@@ -94,6 +94,7 @@ class OutboundMessage(BaseModel):
         MENTOR_MOTHER = "MENTOR_MOTHER", "Mentor mother"
         CLIENT = "CLIENT", "Client"
         SUPERVISOR = "SUPERVISOR", "Facility supervisor"
+        STATE_SUPERVISOR = "STATE_SUPERVISOR", "State supervisor"
 
     template = models.ForeignKey(
         MessageTemplate,

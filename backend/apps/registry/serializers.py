@@ -151,6 +151,8 @@ class ClientSerializer(IdentifierGatedSerializerMixin, serializers.ModelSerializ
 class InfantSerializer(IdentifierGatedSerializerMixin, serializers.ModelSerializer):
     identifier_fields = ("given_name",)
 
+    # Supplied by the client on registration, so that a retry is recognised.
+    id = serializers.UUIDField(required=False)
     mother = ScopedSlugRelatedField(
         slug_field="client_code", queryset=Client.objects.all()
     )
@@ -172,9 +174,14 @@ class InfantSerializer(IdentifierGatedSerializerMixin, serializers.ModelSerializ
         # randomness is the point. The outcome moves only through the outcome
         # action, so its timestamp cannot be forged in a PATCH.
         read_only_fields = [
-            "id", "baby_code", "outcome", "outcome_recorded_at",
+            "baby_code", "outcome", "outcome_recorded_at",
             "age_in_weeks", "is_awaiting_art_linkage", "created_at", "updated_at",
         ]
+
+    def validate_id(self, value):
+        if self.instance is not None and value != self.instance.pk:
+            raise serializers.ValidationError("An identifier cannot be changed.")
+        return value
 
     def validate_date_of_birth(self, value):
         if value > timezone.localdate():

@@ -273,6 +273,24 @@ export interface SyncBatch {
 
 // -- Metrics ----------------------------------------------------------------
 
+/** Numerators and denominators only. The page computes every rate itself. */
+export interface FacilityMonths {
+  months: string[];
+  linkage_target_days: number;
+  location_target_pct: number;
+  facilities: {
+    code: string;
+    name: string;
+    lga: string;
+    lga_name: string;
+    state: string;
+    state_name: string;
+  }[];
+  cells: ({ facility: string; month: string } & Partial<
+    Record<"samples" | "due" | "attended" | "positives" | "linked" | "visits" | "verified", number>
+  >)[];
+}
+
 export interface MetricsSummary {
   window: { date_from: string; date_to: string };
   eid_cascade: {
@@ -289,6 +307,8 @@ export interface MetricsSummary {
   };
   alerts: {
     raised: number;
+    /** Acknowledged, or past the deadline. The base of sla_compliance_pct. */
+    due: number;
     sla_compliance_pct: number | null;
     past_deadline_now: number;
   };

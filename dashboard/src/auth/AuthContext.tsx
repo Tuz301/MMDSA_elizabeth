@@ -13,6 +13,7 @@
  * a cross-site script on a hardened, no-third-party-script page.
  */
 
+import { useQueryClient } from "@tanstack/react-query";
 import {
   createContext,
   useCallback,
@@ -23,12 +24,13 @@ import {
   type ReactNode,
 } from "react";
 
-import { configureClient } from "../api/client";
+import { api, configureClient } from "../api/client";
+import type { Role } from "../api/types";
 import { cognitoSignIn, type SignInOutcome } from "./cognito";
 
 const STORAGE_KEY = "mmdsa.access_token";
 
-export type AuthMode = "cognito" | "token" | "session";
+export type AuthMode = "cognito" | "token" | "session" | "demo";
 
 export const AUTH_MODE: AuthMode =
   (import.meta.env.VITE_AUTH_MODE as AuthMode | undefined) ?? "cognito";
@@ -44,6 +46,7 @@ interface AuthState {
   authNotice: string | null;
   signInWithToken: (token: string) => void;
   signInWithSession: () => void;
+  signInWithDemo: (role: Role) => Promise<void>;
   signInWithCognito: (
     username: string,
     password: string,
@@ -74,7 +77,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const tokenRef = useRef(token);
   tokenRef.current = token;
 
+  const queryClient = useQueryClient();
   const store = useCallback((value: string | null) => {
+    // Everything fetched so far belongs to the last person. Without this the
+    // next one to sign in at a shared computer sees their patients until each
+    // query happens to refresh.
+    queryClient.clear();
     tokenRef.current = value;
     setToken(value);
     if (value !== null) setAuthNotice(null);
@@ -84,7 +92,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // Session storage can be unavailable; the in-memory token still works.
     }
-  }, []);
+  }, [queryClient]);
 
   const signOut = useCallback(() => store(null), [store]);
 
@@ -107,6 +115,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       authNotice,
       signInWithToken: (raw: string) => store(raw.trim()),
       signInWithSession: () => store(SESSION_SENTINEL),
+      signInWithDemo: async (role) => {
+        const { token: issued } = await api.post<{ token: string }>(
+          "/api/v1/demo/session/",
+          { role },
+        );
+        store(issued);
+      },
       signInWithCognito: async (username, password, newPassword) => {
         const outcome = await cognitoSignIn(username, password, newPassword);
         if (outcome.kind === "success") store(outcome.accessToken);

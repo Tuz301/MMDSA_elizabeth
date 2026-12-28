@@ -5,6 +5,7 @@ import { ApiError } from "./api/client";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
 import { Layout } from "./components/Layout";
 import { AlertsPage } from "./pages/AlertsPage";
+import { AnalyticsPage } from "./pages/AnalyticsPage";
 import { EidPage } from "./pages/EidPage";
 import { LoginPage } from "./pages/LoginPage";
 import { OverviewPage } from "./pages/OverviewPage";
@@ -20,7 +21,11 @@ const queryClient = new QueryClient({
         return failureCount < 2;
       },
       refetchOnWindowFocus: true,
+      // Fail, and say so. The default waits in silence until the connection
+      // returns, and the screen looks current while it is not.
+      networkMode: "always",
     },
+    mutations: { networkMode: "always" },
   },
 });
 
@@ -37,6 +42,7 @@ function Routed() {
           <Route path="eid" element={<EidPage />} />
           <Route path="visits" element={<VisitsPage />} />
           <Route path="registry" element={<RegistryPage />} />
+          <Route path="analytics" element={<AnalyticsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

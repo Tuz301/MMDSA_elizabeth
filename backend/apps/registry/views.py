@@ -10,6 +10,7 @@ expressed once in CanEnterClinicalData.
 
 from __future__ import annotations
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
@@ -64,6 +65,7 @@ class ClientViewSet(ScopedModelViewSet):
     serializer_class = ClientSerializer
     permission_classes = [IsActiveHealthWorker, CanEnterClinicalData]
     filterset_class = ClientFilter
+    search_fields = ["client_code"]
     ordering_fields = ["client_code", "date_enrolled", "expected_delivery_date"]
 
 
@@ -72,7 +74,37 @@ class InfantViewSet(ScopedModelViewSet):
     serializer_class = InfantSerializer
     permission_classes = [IsActiveHealthWorker, CanEnterClinicalData]
     filterset_class = InfantFilter
+    search_fields = ["baby_code", "mother__client_code"]
     ordering_fields = ["date_of_birth", "baby_code"]
+
+    def create(self, request, *args, **kwargs):
+        """
+        A repeated registration returns the infant the first one created.
+
+        The client generates the id, as a handset does for a visit. When the
+        reply is lost and the supervisor presses Register again, the same id
+        arrives and no second infant, with a second testing schedule, appears.
+        Twins get two ids.
+        """
+        supplied = request.data.get("id")
+        if supplied:
+            try:
+                existing = Infant.all_objects.filter(pk=supplied).first()
+            except (ValidationError, TypeError, ValueError):
+                existing = None  # The serializer reports the malformed id.
+            if existing is not None:
+                infant = self.get_queryset().filter(pk=supplied).first()
+                same = infant is not None and (
+                    infant.mother.client_code == request.data.get("mother")
+                    and str(infant.date_of_birth) == request.data.get("date_of_birth")
+                )
+                if not same:
+                    return Response(
+                        {"detail": "This registration identifier is already in use."},
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                return Response(self.get_serializer(infant).data)
+        return super().create(request, *args, **kwargs)
 
     def perform_create(self, serializer):
         """
@@ -89,6 +121,7 @@ class InfantViewSet(ScopedModelViewSet):
 
     @extend_schema(request=InfantOutcomeSerializer, responses=InfantSerializer)
     @action(detail=True, methods=["post"])
+    @transaction.atomic
     def outcome(self, request, pk=None):
         """
         Record an outcome transition with a server-set timestamp.
@@ -99,7 +132,7 @@ class InfantViewSet(ScopedModelViewSet):
         """
         serializer = InfantOutcomeSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        infant = self.get_object()
+        infant = self.get_locked_object()
 
         if infant.outcome == Infant.Outcome.DECEASED:
             return Response(

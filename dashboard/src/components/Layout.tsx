@@ -8,24 +8,60 @@
  * enforces every permission again.
  */
 
-import { NavLink, Outlet } from "react-router-dom";
+import { useEffect, useRef } from "react";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
 
 import { useMe } from "../api/hooks";
-import { useAuth } from "../auth/AuthContext";
-import { ErrorBanner } from "./ui";
+import { AUTH_MODE, useAuth } from "../auth/AuthContext";
+import { ErrorBanner, SavedNotice } from "./ui";
+
+export function DemoBanner() {
+  return (
+    <div className="demo-banner" role="note">
+      <strong>Demonstration.</strong> Every record is made up. Do not enter real
+      patient details: other visitors can see what you type. It reloads every night.
+    </div>
+  );
+}
+
+const PAGES: [path: string, name: string, clinicalOnly?: boolean][] = [
+  ["/", "Overview"],
+  ["/alerts", "Alerts"],
+  ["/eid", "EID cascade", true],
+  ["/visits", "Home visits"],
+  ["/registry", "Registry", true],
+  ["/analytics", "Analytics"],
+];
 
 export function Layout() {
-  const { data: me, error, isLoading } = useMe();
+  const { data: me, error, isLoading, refetch } = useMe();
   const { signOut } = useAuth();
 
+  const { pathname } = useLocation();
+  const main = useRef<HTMLElement>(null);
+  const arrived = useRef(pathname);
+
+  // A new page: name it in the browser tab, and start reading at its top.
+  useEffect(() => {
+    const name = PAGES.find(([path]) => path === pathname)?.[1];
+    document.title = name ? `${name} · MMDSA` : "MMDSA Supervision";
+    if (arrived.current === pathname) return;
+    arrived.current = pathname;
+    window.scrollTo(0, 0);
+    main.current?.focus({ preventScroll: true });
+  }, [pathname]);
+
   if (isLoading) {
-    return <div className="main">Loading your workspace…</div>;
+    return <div className="main" role="status">Loading your workspace…</div>;
   }
-  if (error || !me) {
+  if (!me) {
     return (
       <div className="main">
-        <ErrorBanner error={error ?? new Error("Could not load your account.")} />
-        <button onClick={signOut}>Back to sign in</button>
+        <ErrorBanner
+          error={error ?? new Error("Could not load your account.")}
+          onRetry={() => void refetch()}
+        />
+        <button className="secondary" onClick={signOut}>Back to sign in</button>
       </div>
     );
   }
@@ -34,18 +70,19 @@ export function Layout() {
   const clinical = me.may_enter_clinical_data;
 
   return (
+    <>
+    <a className="skip" href="#main">Skip to the page</a>
+    {AUTH_MODE === "demo" && <DemoBanner />}
     <div className="shell">
       <aside className="sidebar">
         <div className="brand">
           MMDSA
           <small>PMTCT supervision</small>
         </div>
-        <nav>
-          <NavLink to="/" end>Overview</NavLink>
-          <NavLink to="/alerts">Alerts</NavLink>
-          {clinical && <NavLink to="/eid">EID cascade</NavLink>}
-          <NavLink to="/visits">Home visits</NavLink>
-          {clinical && <NavLink to="/registry">Registry</NavLink>}
+        <nav aria-label="Pages">
+          {PAGES.filter(([, , clinicalOnly]) => clinical || !clinicalOnly).map(([path, name]) => (
+            <NavLink key={path} to={path} end={path === "/"}>{name}</NavLink>
+          ))}
         </nav>
         <div className="whoami">
           <span className="whoami-detail">
@@ -53,14 +90,16 @@ export function Layout() {
             {me.role_display}
             <div>{scope}</div>
           </span>
-          <button className="subtle" style={{ marginTop: 10 }} onClick={signOut}>
-            Sign out
+          <button className="subtle" onClick={signOut}>
+            {AUTH_MODE === "demo" ? "Switch role" : "Sign out"}
           </button>
         </div>
       </aside>
-      <main className="main">
+      <main className="main" id="main" ref={main} tabIndex={-1}>
         <Outlet context={me} />
       </main>
     </div>
+    <SavedNotice />
+    </>
   );
 }

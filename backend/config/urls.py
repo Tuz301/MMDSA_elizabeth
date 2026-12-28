@@ -4,6 +4,7 @@ from django.contrib import admin
 from django.urls import include, path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
+from apps.common.analytics import facility_months
 from apps.common.summary import metrics_summary
 from apps.common.views import health, readiness
 
@@ -21,6 +22,7 @@ urlpatterns = [
     path("api/v1/alerts/", include("apps.alerts.urls")),
     path("api/v1/messaging/", include("apps.messaging.urls")),
     path("api/v1/metrics/summary/", metrics_summary, name="metrics-summary"),
+    path("api/v1/metrics/facilities/", facility_months, name="metrics-facilities"),
     # The schema and its viewer are authenticated. See SPECTACULAR_SETTINGS.
     path("api/v1/schema/", SpectacularAPIView.as_view(), name="schema"),
     path(

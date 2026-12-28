@@ -10,6 +10,7 @@ writable by anybody.
 from __future__ import annotations
 
 import django_filters
+from django.db import transaction
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
@@ -60,6 +61,7 @@ class HomeVisitViewSet(ScopedReadOnlyModelViewSet):
     serializer_class = HomeVisitSerializer
     filterset_class = HomeVisitFilter
     ordering_fields = ["visit_date"]
+    search_fields = ["client__client_code", "mentor_mother__staff_code"]
 
     @extend_schema(request=VisitReviewSerializer, responses=HomeVisitSerializer)
     @action(
@@ -67,6 +69,7 @@ class HomeVisitViewSet(ScopedReadOnlyModelViewSet):
         methods=["post"],
         permission_classes=[IsActiveHealthWorker, CanEnterClinicalData],
     )
+    @transaction.atomic
     def review(self, request, pk=None):
         """
         Record what the supervisor found.
@@ -76,13 +79,11 @@ class HomeVisitViewSet(ScopedReadOnlyModelViewSet):
         alert. Making the supervisor close the alert separately, restating
         what they just recorded, trains them to ignore alerts.
         """
-        from django.db import transaction
-
         from apps.alerts.models import Alert
 
         serializer = VisitReviewSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        visit = self.get_object()
+        visit = self.get_locked_object()
         if visit.reviewed_at is not None:
             return Response(
                 {"detail": "This visit has already been reviewed."},
@@ -125,10 +126,11 @@ class GeospatialAnomalyViewSet(ScopedReadOnlyModelViewSet):
         methods=["post"],
         permission_classes=[IsActiveHealthWorker, CanEnterClinicalData],
     )
+    @transaction.atomic
     def disposition(self, request, pk=None):
         serializer = AnomalyDispositionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        anomaly = self.get_object()
+        anomaly = self.get_locked_object()
         if anomaly.disposition != GeospatialAnomaly.Disposition.OPEN:
             return Response(
                 {"detail": "This anomaly has already been reviewed."},

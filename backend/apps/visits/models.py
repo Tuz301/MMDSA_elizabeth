@@ -160,7 +160,9 @@ class HomeVisit(SyncableModel):
         ]
 
     def __str__(self) -> str:
-        return f"{self.client_id} on {self.visit_date}"
+        # The programme code, not the UUID: this is the reference the audit
+        # trail stores, and the UUID form did not fit its column.
+        return f"{self.client.client_code} on {self.visit_date}"
 
     @property
     def is_location_verified(self) -> bool:

@@ -19,7 +19,7 @@ class TestClinicalWordsAreBlocked:
     @pytest.mark.parametrize(
         "body",
         [
-            "IHVN: Baby BX7K2MQ4 tested positive. Come to the clinic.",
+            "Baby BX7K2MQ4 tested positive. Come to the clinic.",
             "Your HIV result is ready at the clinic.",
             "Bring baby BX7K2MQ4 for antiretroviral treatment today.",
             "PMTCT follow up needed for BX7K2MQ4.",
@@ -36,11 +36,11 @@ class TestSafeMessagesPass:
     @pytest.mark.parametrize(
         "body",
         [
-            "IHVN: Baby BX7K2MQ4 has a clinic appointment on 14 September. "
+            "Baby BX7K2MQ4 has a clinic appointment on 14 September. "
             "Please support the family to attend. Reply SEEN to confirm.",
-            "IHVN URGENT: Baby BX7K2MQ4 needs a same-day clinic visit. "
+            "URGENT: Baby BX7K2MQ4 needs a same-day clinic visit. "
             "Please contact the family now and reply DONE when you have.",
-            "IHVN: Your records have not reached the office. Please open the "
+            "Your records have not reached the office. Please open the "
             "app where there is network so it can send them.",
         ],
     )
@@ -67,7 +67,7 @@ class TestIdentifiersAreBlocked:
 class TestTemplateValidation:
     def test_a_name_placeholder_is_rejected(self):
         result = check_template_placeholders(
-            "IHVN: Please visit {full_name} about baby {baby_code}."
+            "Please visit {full_name} about baby {baby_code}."
         )
         assert not result.passed
         assert any("full_name" in violation for violation in result.violations)
@@ -78,7 +78,7 @@ class TestTemplateValidation:
 
     def test_a_safe_template_is_accepted(self):
         result = check_template_placeholders(
-            "IHVN: Baby {baby_code} has an appointment on {due_date_words}. "
+            "Baby {baby_code} has an appointment on {due_date_words}. "
             "Reply SEEN."
         )
         assert result.passed, result.violations
@@ -112,7 +112,7 @@ class TestBabyCodeFormat:
 
 class TestLogRedaction:
     def test_the_body_is_not_written_to_the_log(self):
-        body = "IHVN: Baby BX7K2MQ4 has an appointment on 14 September."
+        body = "Baby BX7K2MQ4 has an appointment on 14 September."
         redacted = redact_for_log(body)
         assert "appointment" not in redacted
         assert "BX7K2MQ4" in redacted

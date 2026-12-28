@@ -20,7 +20,22 @@ from apps.accounts.permissions import IsActiveHealthWorker
 from apps.accounts.scoping import scope_queryset
 
 
-class ScopedModelViewSet(viewsets.ModelViewSet):
+class LockedObjectMixin:
+    def get_locked_object(self):
+        """
+        The object, locked until the transaction ends.
+
+        Use it inside transaction.atomic for every action that reads a state
+        and then changes it. Two supervisors who acknowledge the same result at
+        the same moment would otherwise both pass the "not yet acknowledged"
+        check, and the second would overwrite a timestamp that must be written
+        once.
+        """
+        pk = self.get_object().pk
+        return self.get_queryset().select_for_update(of=("self",)).get(pk=pk)
+
+
+class ScopedModelViewSet(LockedObjectMixin, viewsets.ModelViewSet):
     permission_classes = [IsActiveHealthWorker]
     http_method_names = ["get", "post", "patch", "head", "options"]
 
@@ -28,7 +43,7 @@ class ScopedModelViewSet(viewsets.ModelViewSet):
         return scope_queryset(super().get_queryset(), self.request.user)
 
 
-class ScopedReadOnlyModelViewSet(viewsets.ReadOnlyModelViewSet):
+class ScopedReadOnlyModelViewSet(LockedObjectMixin, viewsets.ReadOnlyModelViewSet):
     permission_classes = [IsActiveHealthWorker]
 
     def get_queryset(self):

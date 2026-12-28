@@ -22,52 +22,40 @@ import {
   useUpdateLinkage,
 } from "../api/hooks";
 import type { ArtLinkage, EidAppointment, EidSample } from "../api/types";
-import { formatDate, formatDateTime, formatHours, lagosToday } from "../lib/format";
+import { formatDate, formatDateTime, formatHours, lagosToday, words } from "../lib/format";
 import {
-  Empty,
+  CodeSearch,
   ErrorBanner,
   FieldError,
   Modal,
   StatusPill,
-  TruncationNote,
+  Tabs,
+  useListState,
+  useTab,
+  Worklist,
 } from "../components/ui";
 
-type Tab = "samples" | "appointments" | "linkages";
+const TABS = [
+  ["samples", "Samples and results"],
+  ["appointments", "Appointments"],
+  ["linkages", "Treatment linkage"],
+] as const;
 
 export function EidPage() {
-  const [tab, setTab] = useState<Tab>("samples");
+  const [tab, setTab] = useTab(TABS);
 
   return (
     <>
       <h1>EID cascade</h1>
       <p className="subtitle">
         Sample collected → result entered → acknowledged → caregiver informed →
-        treatment started. Every step is time-stamped on the server.
+        treatment started. The server records the time of every step.
       </p>
-
-      <div className="tabs" role="tablist">
-        {(
-          [
-            ["samples", "Samples & results"],
-            ["appointments", "Appointments"],
-            ["linkages", "Treatment linkage"],
-          ] as [Tab, string][]
-        ).map(([key, label]) => (
-          <button
-            key={key}
-            role="tab"
-            aria-selected={tab === key}
-            className={tab === key ? "active" : ""}
-            onClick={() => setTab(key)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {tab === "samples" && <SamplesTab />}
-      {tab === "appointments" && <AppointmentsTab />}
-      {tab === "linkages" && <LinkagesTab />}
+      <Tabs label="EID cascade" tabs={TABS} value={tab} onChange={setTab}>
+        {tab === "samples" && <SamplesTab />}
+        {tab === "appointments" && <AppointmentsTab />}
+        {tab === "linkages" && <LinkagesTab />}
+      </Tabs>
     </>
   );
 }
@@ -75,7 +63,11 @@ export function EidPage() {
 // -- Samples ----------------------------------------------------------------
 
 function SamplesTab() {
-  const samples = useSamples({});
+  // Finished work stays out of the way until someone asks for it. A positive
+  // result nobody has acknowledged is first in either view.
+  const [view, setView] = useState("open");
+  const list = useListState(view === "open" ? { needs_action: "true" } : {});
+  const samples = useSamples(list.params);
   const acknowledge = useAcknowledgeSample();
   const caregiverInformed = useCaregiverInformed();
   const [entering, setEntering] = useState<EidSample | null>(null);
@@ -84,65 +76,66 @@ function SamplesTab() {
     sample: EidSample;
   } | null>(null);
 
-  const rows = samples.data?.results ?? [];
-
   return (
     <>
-      <ErrorBanner
-        error={samples.error ?? acknowledge.error ?? caregiverInformed.error}
-      />
-      {rows.length === 0 ? (
-        <Empty>No samples in your scope yet.</Empty>
-      ) : (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Infant</th>
-                <th>Sample</th>
-                <th>Collected</th>
-                <th>Result</th>
-                <th>Entered</th>
-                <th>Relay delay</th>
-                <th>Next step</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((sample) => (
-                <tr
-                  key={sample.id}
-                  className={sample.is_unacknowledged_positive ? "row-urgent" : ""}
-                >
-                  <td className="code">{sample.baby_code}</td>
-                  <td className="code">{sample.sample_identifier}</td>
-                  <td>{formatDate(sample.collected_on)}</td>
-                  <td><StatusPill value={sample.result} /></td>
-                  <td>{formatDateTime(sample.result_entered_at)}</td>
-                  <td>
-                    {sample.result_acknowledged_at
-                      ? formatHours(sample.hours_entry_to_acknowledgement)
-                      : sample.result_entered_at
-                        ? "running…"
-                        : "—"}
-                  </td>
-                  <td><NextStep
-                    sample={sample}
-                    onEnter={() => setEntering(sample)}
-                    onAcknowledge={() =>
-                      setConfirming({ kind: "acknowledge", sample })
-                    }
-                    onCaregiverInformed={() =>
-                      setConfirming({ kind: "informed", sample })
-                    }
-                    busy={acknowledge.isPending || caregiverInformed.isPending}
-                  /></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <TruncationNote shown={rows.length} total={samples.data?.count} />
+      <ErrorBanner error={acknowledge.error ?? caregiverInformed.error} />
+      <div className="toolbar">
+        <div>
+          <label htmlFor="sample-view">Show</label>
+          <select
+            id="sample-view"
+            value={view}
+            onChange={(event) => {
+              setView(event.target.value);
+              list.setPage(0);
+            }}
+          >
+            <option value="open">Needs a next step</option>
+            <option value="all">All samples</option>
+          </select>
         </div>
-      )}
+        <CodeSearch label="Infant or sample code" onSearch={list.setSearch} />
+      </div>
+      <Worklist
+        label="Samples"
+        query={samples}
+        list={list}
+        empty={
+          view === "open"
+            ? "Every sample is complete, from result to caregiver."
+            : "No samples in your scope yet."
+        }
+        isUrgent={(sample) => sample.is_unacknowledged_positive}
+        columns={[
+          { head: "Infant", code: true, cell: (sample) => sample.baby_code },
+          { head: "Sample", code: true, cell: (sample) => sample.sample_identifier },
+          { head: "Collected", nowrap: true, cell: (sample) => formatDate(sample.collected_on) },
+          { head: "Result", cell: (sample) => <StatusPill value={sample.result} /> },
+          { head: "Entered", nowrap: true, cell: (sample) => formatDateTime(sample.result_entered_at) },
+          {
+            head: "Relay delay",
+            cell: (sample) =>
+              sample.result_acknowledged_at
+                ? formatHours(sample.hours_entry_to_acknowledgement)
+                : sample.result_entered_at
+                  ? "Running"
+                  : "—",
+          },
+          {
+            head: "Next step",
+            action: true,
+            cell: (sample) => (
+              <NextStep
+                sample={sample}
+                onEnter={() => setEntering(sample)}
+                onAcknowledge={() => setConfirming({ kind: "acknowledge", sample })}
+                onCaregiverInformed={() => setConfirming({ kind: "informed", sample })}
+                busy={acknowledge.isPending || caregiverInformed.isPending}
+              />
+            ),
+          },
+        ]}
+      />
 
       {entering && (
         <ResultEntryModal sample={entering} onClose={() => setEntering(null)} />
@@ -161,7 +154,7 @@ function SamplesTab() {
             {confirming.kind === "acknowledge" ? (
               <>
                 Acknowledge the{" "}
-                <strong>{confirming.sample.result}</strong> result for{" "}
+                <strong>{words(confirming.sample.result).toLowerCase()}</strong> result for{" "}
                 <span className="code">{confirming.sample.baby_code}</span>?
                 The time of acknowledgement is recorded once and cannot be
                 changed.
@@ -213,7 +206,7 @@ function NextStep({
   busy: boolean;
 }) {
   if (sample.result === "PENDING") {
-    return <button className="subtle" onClick={onEnter}>Enter result…</button>;
+    return <button className="secondary" onClick={onEnter}>Enter result</button>;
   }
   if (!sample.result_acknowledged_at) {
     return (
@@ -224,7 +217,7 @@ function NextStep({
   }
   if (!sample.caregiver_informed_at) {
     return (
-      <button className="subtle" disabled={busy} onClick={onCaregiverInformed}>
+      <button className="secondary" disabled={busy} onClick={onCaregiverInformed}>
         Caregiver informed
       </button>
     );
@@ -319,96 +312,79 @@ function AppointmentsTab() {
   const [view, setView] = useState("overdue");
   const filters =
     APPOINTMENT_VIEWS.find(([key]) => key === view)?.[2] ?? {};
-  const appointments = useAppointments(filters);
+  const list = useListState(filters);
+  const appointments = useAppointments(list.params);
   const act = useAppointmentAction();
   const [recordingSample, setRecordingSample] = useState<EidAppointment | null>(null);
   const [rescheduling, setRescheduling] = useState<EidAppointment | null>(null);
   const [confirmingMissed, setConfirmingMissed] = useState<EidAppointment | null>(null);
-  const rows = appointments.data?.results ?? [];
 
   return (
     <>
-      <ErrorBanner error={appointments.error ?? act.error} />
+      <ErrorBanner error={act.error} />
       <div className="toolbar">
-        <label htmlFor="appointment-view" style={{ margin: 0 }}>View</label>
-        <select
-          id="appointment-view"
-          value={view}
-          onChange={(event) => setView(event.target.value)}
-        >
-          {APPOINTMENT_VIEWS.map(([key, label]) => (
-            <option key={key} value={key}>{label}</option>
-          ))}
-        </select>
-      </div>
-      {rows.length === 0 ? (
-        <Empty>
-          {view === "overdue"
-            ? "No overdue appointments. That is the goal."
-            : "Nothing in this view."}
-        </Empty>
-      ) : (
-        <>
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Infant</th>
-                <th>Milestone</th>
-                <th>Due</th>
-                <th>Days overdue</th>
-                <th>Status</th>
-                <th>Record</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((appointment) => (
-                <tr
-                  key={appointment.id}
-                  className={appointment.days_overdue > 0 ? "row-urgent" : ""}
-                >
-                  <td className="code">{appointment.infant}</td>
-                  <td>{appointment.milestone.replaceAll("_", " ")}</td>
-                  <td>{formatDate(appointment.due_date)}</td>
-                  <td>{appointment.days_overdue || "—"}</td>
-                  <td><StatusPill value={appointment.status} /></td>
-                  <td>
-                    {["SCHEDULED", "RESCHEDULED"].includes(appointment.status) && (
-                      <>
-                        <button
-                          className="subtle"
-                          onClick={() => setRecordingSample(appointment)}
-                        >
-                          Record sample…
-                        </button>{" "}
-                        <button
-                          className="subtle"
-                          disabled={act.isPending}
-                          onClick={() => setConfirmingMissed(appointment)}
-                        >
-                          Missed…
-                        </button>{" "}
-                      </>
-                    )}
-                    {["SCHEDULED", "RESCHEDULED", "MISSED"].includes(
-                      appointment.status,
-                    ) && (
-                      <button
-                        className="subtle"
-                        onClick={() => setRescheduling(appointment)}
-                      >
-                        Reschedule…
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div>
+          <label htmlFor="appointment-view">Show</label>
+          <select
+            id="appointment-view"
+            value={view}
+            onChange={(event) => {
+              setView(event.target.value);
+              list.setPage(0);
+            }}
+          >
+            {APPOINTMENT_VIEWS.map(([key, label]) => (
+              <option key={key} value={key}>{label}</option>
+            ))}
+          </select>
         </div>
-        <TruncationNote shown={rows.length} total={appointments.data?.count} />
-        </>
-      )}
+        <CodeSearch label="Infant code" onSearch={list.setSearch} />
+      </div>
+      <Worklist
+        label="Appointments"
+        query={appointments}
+        list={list}
+        empty={
+          view === "overdue"
+            ? "No overdue appointments. That is the goal."
+            : "Nothing in this view."
+        }
+        isUrgent={(appointment) => appointment.days_overdue > 0}
+        columns={[
+          { head: "Infant", code: true, cell: (appointment) => appointment.infant },
+          { head: "Test", cell: (appointment) => words(appointment.milestone) },
+          { head: "Due", nowrap: true, cell: (appointment) => formatDate(appointment.due_date) },
+          { head: "Days overdue", cell: (appointment) => appointment.days_overdue || "—" },
+          { head: "Status", cell: (appointment) => <StatusPill value={appointment.status} /> },
+          {
+            head: "Record",
+            action: true,
+            cell: (appointment) => (
+              <div className="row-actions">
+                {["SCHEDULED", "RESCHEDULED"].includes(appointment.status) && (
+                  <>
+                    <button className="secondary" onClick={() => setRecordingSample(appointment)}>
+                      Record sample
+                    </button>
+                    <button
+                      className="subtle"
+                      disabled={act.isPending}
+                      onClick={() => setConfirmingMissed(appointment)}
+                    >
+                      Missed
+                    </button>
+                  </>
+                )}
+                {["SCHEDULED", "RESCHEDULED", "MISSED"].includes(appointment.status) && (
+                  <button className="subtle" onClick={() => setRescheduling(appointment)}>
+                    Reschedule
+                  </button>
+                )}
+              </div>
+            ),
+          },
+        ]}
+      />
 
       {recordingSample && (
         <RegisterSampleModal
@@ -428,7 +404,7 @@ function AppointmentsTab() {
         <Modal title="Mark this appointment missed" onClose={() => setConfirmingMissed(null)}>
           <p style={{ marginTop: 0 }}>
             Mark the{" "}
-            {confirmingMissed.milestone.replaceAll("_", " ").toLowerCase()} test
+            {words(confirmingMissed.milestone).toLowerCase()} test
             for <span className="code">{confirmingMissed.infant}</span> as
             missed? The engine will prompt a follow-up, and the appointment can
             be rescheduled afterwards.
@@ -475,7 +451,7 @@ function RegisterSampleModal({
       <p style={{ marginTop: 0, color: "var(--ink-soft)" }}>
         Attendance is recorded through the sample: registering the dried
         blood spot marks the{" "}
-        {appointment.milestone.replaceAll("_", " ").toLowerCase()} appointment
+        {words(appointment.milestone).toLowerCase()} appointment
         attended and starts the laboratory clock.
       </p>
       <ErrorBanner error={register.error} />
@@ -579,51 +555,41 @@ function LinkagesTab() {
   // REFUSED and UNREACHABLE stay in the default view: those infants are
   // still awaiting treatment, and a recorded refusal must not remove a
   // child from the only worklist tracking them.
-  const linkages = useLinkages({ status__in: "PENDING,REFUSED,UNREACHABLE" });
+  const list = useListState({ status__in: "PENDING,REFUSED,UNREACHABLE" });
+  const linkages = useLinkages(list.params);
   const [recording, setRecording] = useState<ArtLinkage | null>(null);
-  const rows = linkages.data?.results ?? [];
 
   return (
     <>
-      <ErrorBanner error={linkages.error} />
       <p className="subtitle">
-        Every infant here has a positive result and is not yet on treatment —
+        Every infant here has a positive result and is not yet on treatment,
         including where the caregiver declined or could not be reached. Days
-        outstanding counts from the laboratory issue date.
+        outstanding counts from the laboratory issue date. A red row is past 14 days.
       </p>
-      {rows.length === 0 ? (
-        <Empty>No infant is awaiting treatment linkage.</Empty>
-      ) : (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Infant</th>
-                <th>Days outstanding</th>
-                <th>Status</th>
-                <th>Record</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((linkage) => (
-                <tr
-                  key={linkage.id}
-                  className={(linkage.days_outstanding ?? 0) > 14 ? "row-urgent" : ""}
-                >
-                  <td className="code">{linkage.infant}</td>
-                  <td>{linkage.days_outstanding ?? "—"}</td>
-                  <td><StatusPill value={linkage.status} /></td>
-                  <td>
-                    <button className="subtle" onClick={() => setRecording(linkage)}>
-                      Record outcome…
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      <div className="toolbar">
+        <CodeSearch label="Infant code" onSearch={list.setSearch} />
+      </div>
+      <Worklist
+        label="Infants awaiting treatment"
+        query={linkages}
+        list={list}
+        empty="No infant is awaiting treatment linkage."
+        isUrgent={(linkage) => (linkage.days_outstanding ?? 0) > 14}
+        columns={[
+          { head: "Infant", code: true, cell: (linkage) => linkage.infant },
+          { head: "Days outstanding", cell: (linkage) => linkage.days_outstanding ?? "—" },
+          { head: "Status", cell: (linkage) => <StatusPill value={linkage.status} /> },
+          {
+            head: "Record",
+            action: true,
+            cell: (linkage) => (
+              <button className="secondary" onClick={() => setRecording(linkage)}>
+                Record outcome
+              </button>
+            ),
+          },
+        ]}
+      />
       {recording && (
         <LinkageModal linkage={recording} onClose={() => setRecording(null)} />
       )}

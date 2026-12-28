@@ -3,6 +3,11 @@
 How to run, deploy, and fix this system. Written for the engineer on call,
 who may not be the engineer who built it.
 
+> **Known gaps, 23 December 2026.** No model is registered in the Django admin,
+> so the steps below that use the admin do not work yet. Use a Django shell. The
+> `SyncRecordsOlderThan72h` metric is always zero: the server cannot count
+> records it has not received. See `CHECKLIST-AUDIT.md`.
+
 ## Run it locally
 
 ```bash
@@ -13,8 +18,8 @@ DB_PASSWORD=mmdsa-dev DB_SSLMODE=disable ./.venv/bin/python manage.py migrate
 DB_PASSWORD=mmdsa-dev DB_SSLMODE=disable ./.venv/bin/python manage.py seed_geography
 DB_PASSWORD=mmdsa-dev DB_SSLMODE=disable ./.venv/bin/python manage.py seed_programme
 DB_PASSWORD=mmdsa-dev DB_SSLMODE=disable ./.venv/bin/python manage.py runserver
-# Tests use SQLite and need no services:
-USE_SQLITE=1 ./.venv/bin/python -m pytest tests/
+# Test on PostgreSQL, the engine the pilot runs. SQLite hides real faults:
+DB_PASSWORD=mmdsa-dev DB_SSLMODE=disable ./.venv/bin/python -m pytest tests/
 
 cd ../dashboard
 npm install && npm run dev               # proxies /api to localhost:8000
@@ -46,6 +51,24 @@ billing alarm — cost surprises are incidents too.
 - **A bad alert rule change**: no deploy needed — set `is_enabled=false` or
   restore the threshold in the admin; the audit log holds every prior value.
 
+## The texts about a positive result
+
+The engine runs every 15 minutes and looks for a positive result that nobody has
+acknowledged.
+
+| Time after result entry | Who gets one text | Setting on the `POS_UNACK` rule |
+|---|---|---|
+| 2 hours | Each facility supervisor of that facility | `threshold_value` |
+| 6 hours | Each state supervisor of that state | `threshold_value` plus `escalate_after_hours` |
+
+- The texts accept no reply. The facility supervisor acknowledges the result in
+  MMDSA, on the EID cascade page.
+- To acknowledge the alert only, on the Alerts page, does not stop the text to
+  the state. The result itself must be acknowledged.
+- If the log says "was not texted", no such supervisor with a telephone number
+  exists. Create one with `provision_user`.
+- The sender name is MMDSA. Termii must approve it before any text arrives.
+
 ## When an alarm fires
 
 **`EidResultsUnacknowledged48h` (the one that matters most).** A positive
@@ -58,9 +81,10 @@ someone act.
 **`SmsDeliveryFailed` rising.** Check `OutboundMessage` rows with status
 FAILED/EXPIRED and their `last_error`. Termii-side errors (HTTP 4xx from the
 gateway) mean the account or sender ID; carrier DND failures mean the
-number. Failed messages are replayable: re-queue by resetting status to
+number. A gateway that times out can have delivered the first attempt, so a
+retry can send a reminder twice. Failed messages are replayable: re-queue by resetting status to
 QUEUED and calling `send_message.delay(id)` from a shell — dispatch
-re-checks state, so a duplicate send cannot happen.
+re-checks state, so a message already marked as sent is not sent again.
 
 **`SyncRecordsOlderThan72h`.** A handset is holding visit records. Find the
 device in `/api/v1/visits/sync-batches/`, identify the mentor mother through

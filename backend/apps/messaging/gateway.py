@@ -16,9 +16,11 @@ theory of change breaks. That is why the failure rate is a programme alarm.
 from __future__ import annotations
 
 import logging
+import random
 from typing import Any
 
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 
 from .guards import check_outbound_body, redact_for_log
@@ -113,7 +115,11 @@ def dispatch(message_id: str, task=None) -> dict:
             ]
         )
         if task is not None and message.attempt_count < settings.TERMII["MAX_RETRIES"]:
-            raise task.retry(exc=exc)
+            # 60 s, then 120 s, each with jitter. The retry_backoff option of a
+            # Celery task applies only to autoretry_for, so an explicit retry
+            # must give its own delay.
+            delay = 60 * 2 ** (message.attempt_count - 1)
+            raise task.retry(exc=exc, countdown=delay + random.randint(0, delay // 2))
         message.status = OutboundMessage.Status.FAILED
         message.save(update_fields=["status", "updated_at"])
         return {"sent": False, "reason": str(exc)}
@@ -145,6 +151,10 @@ def _post_to_termii(msisdn: str, body: str) -> dict:
     cfg = settings.TERMII
     if not cfg["API_KEY"]:
         raise GatewayError("No Termii API key is configured.")
+    # The sender name shows on the handset above the text, so the guard applies
+    # to it as well.
+    if not cfg["SENDER_ID"] or not check_outbound_body(cfg["SENDER_ID"]).passed:
+        raise GatewayError("The sender name is not set, or it discloses the programme.")
 
     payload = json.dumps(
         {
@@ -170,8 +180,14 @@ def _post_to_termii(msisdn: str, body: str) -> dict:
             return json.loads(response.read().decode())
     except urllib.error.HTTPError as exc:
         raise GatewayError(f"Termii returned HTTP {exc.code}.") from exc
-    except urllib.error.URLError as exc:
-        raise GatewayError(f"Could not reach Termii: {exc.reason}.") from exc
+    except OSError as exc:
+        # URLError, and also the plain TimeoutError that a gateway causes when
+        # it accepts the connection and then sends nothing. That one used to
+        # pass through, and left the message queued for ever: not retried, not
+        # failed, not counted. The first attempt may have been delivered, so a
+        # retry can send a reminder twice. Twice is better than never.
+        reason = getattr(exc, "reason", None) or type(exc).__name__
+        raise GatewayError(f"Could not reach Termii: {reason}.") from exc
     except json.JSONDecodeError as exc:
         raise GatewayError("Termii returned a response that was not JSON.") from exc
 
@@ -279,9 +295,11 @@ def handle_inbound(msisdn: str, raw_body: str, provider_message_id: str = "") ->
         ).first()
 
     if match.alert_id and keyword in {"DONE", "SEEN", "YES", "OK"}:
-        alert = Alert.objects.filter(pk=match.alert_id).first()
+        with transaction.atomic():
+            alert = Alert.objects.select_for_update().filter(pk=match.alert_id).first()
+            if alert is not None:
+                alert.acknowledge(user=None, channel="SMS")
         if alert is not None:
-            alert.acknowledge(user=None, channel="SMS")
             inbound.matched_alert = alert
             inbound.action_taken = f"Acknowledged alert {alert.pk} by SMS reply."
 
@@ -290,6 +308,32 @@ def handle_inbound(msisdn: str, raw_body: str, provider_message_id: str = "") ->
     match.reply_received_at = timezone.now()
     match.save(update_fields=["reply_received_at", "updated_at"])
     return inbound
+
+
+def requeue_stalled() -> int:
+    """
+    Hand on every message whose task was lost, for example in a queue outage.
+
+    Half an hour is longer than any retry delay, so a message that is only
+    waiting for its next attempt is not sent twice. A text that is a day old, or
+    whose alert somebody has acknowledged since, would only mislead.
+    """
+    from datetime import timedelta
+
+    from .tasks import send_message
+
+    now = timezone.now()
+    stalled = list(
+        OutboundMessage.objects.filter(
+            status=OutboundMessage.Status.QUEUED,
+            updated_at__lt=now - timedelta(minutes=30),
+            created_at__gte=now - timedelta(days=1),
+            alert__acknowledged_at__isnull=True,
+        ).values_list("pk", flat=True)
+    )
+    for pk in stalled:
+        send_message.delay(str(pk))
+    return len(stalled)
 
 
 def reconcile() -> dict:
@@ -317,7 +361,11 @@ def reconcile() -> dict:
         status=OutboundMessage.Status.SENT, sent_at__lt=stale_cutoff
     ).update(status=OutboundMessage.Status.EXPIRED, updated_at=timezone.now())
 
-    return {"reports_applied": applied, "messages_expired": expired}
+    return {
+        "reports_applied": applied,
+        "messages_expired": expired,
+        "messages_requeued": requeue_stalled(),
+    }
 
 
 #: Callback payload keys that carry personal data. The telephone number is

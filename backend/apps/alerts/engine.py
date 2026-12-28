@@ -71,6 +71,42 @@ def _raise_alert(
     return True
 
 
+def _text_once(alert: Alert, users, *, kind: str, template_key: str, baby_code: str) -> None:
+    """
+    Text each user who has a telephone number, once for each alert and kind.
+
+    The templates accept no reply. A reply acknowledges an alert without naming
+    a person, and it leaves the result itself unacknowledged. The dashboard
+    records both.
+    """
+    from apps.messaging.models import OutboundMessage
+    from apps.messaging.services import queue_templated_message
+
+    if OutboundMessage.objects.filter(alert=alert, recipient_kind=kind).exists():
+        return
+    # The number is encrypted, so the database cannot filter on it.
+    reachable = [user for user in users.filter(is_active=True) if user.phone_number]
+    if not reachable:
+        logger.error(
+            "Alert %s was not texted. No %s with a telephone number exists for "
+            "facility %s.",
+            alert.pk,
+            kind,
+            alert.facility.code,
+        )
+    for user in reachable:
+        queue_templated_message(
+            template_key=template_key,
+            recipient_kind=kind,
+            msisdn=user.phone_number,
+            # Not the username, which can be a person's name.
+            recipient_reference=f"USER-{user.pk}",
+            facility=alert.facility,
+            arguments={"baby_code": baby_code, "facility_code": alert.facility.code},
+            alert=alert,
+        )
+
+
 # ---------------------------------------------------------------------------
 # Rules
 # ---------------------------------------------------------------------------
@@ -91,7 +127,9 @@ def positive_result_unacknowledged(rule_row: AlertRule) -> int:
         result=EidSample.Result.POSITIVE,
         result_acknowledged_at__isnull=True,
         result_entered_at__lt=cutoff,
-    ).select_related("appointment__infant__facility", "appointment__infant__mother")
+    ).select_related(
+        "appointment__infant__facility__lga", "appointment__infant__mother"
+    )
 
     raised = 0
     for sample in samples:
@@ -110,7 +148,43 @@ def positive_result_unacknowledged(rule_row: AlertRule) -> int:
             ),
             mentor_mother=infant.mother.mentor_mother,
         )
+        if rule_row.send_sms:
+            _text_about_result(rule_row, sample, infant, hours)
     return raised
+
+
+def _text_about_result(rule_row: AlertRule, sample, infant, hours: float) -> None:
+    """
+    Text the facility supervisor first, and the state supervisor if that fails.
+
+    The test is the result, not the alert. Acknowledging the alert on screen
+    stops its deadline, but nobody has then taken responsibility for the result.
+    """
+    from apps.accounts.models import Role, User
+    from apps.messaging.models import OutboundMessage
+
+    alert = Alert.objects.filter(deduplication_key=f"POS_UNACK:{sample.pk}").first()
+    if alert is None:
+        return
+    if rule_row.notify_facility_supervisor:
+        _text_once(
+            alert,
+            User.objects.filter(role=Role.FACILITY_SUPERVISOR, facility=infant.facility),
+            kind=OutboundMessage.Recipient.SUPERVISOR,
+            template_key=rule_row.sms_template_key,
+            baby_code=infant.baby_code,
+        )
+    state_after = rule_row.threshold_value + (rule_row.escalate_after_hours or 0)
+    if rule_row.notify_state_supervisor and hours >= state_after:
+        _text_once(
+            alert,
+            User.objects.filter(
+                role=Role.STATE_MANAGER, state_id=infant.facility.lga.state_id
+            ),
+            kind=OutboundMessage.Recipient.STATE_SUPERVISOR,
+            template_key="state_unacknowledged",
+            baby_code=infant.baby_code,
+        )
 
 
 @rule(AlertType.ART_LINKAGE_OVERDUE)
@@ -453,8 +527,10 @@ DEFAULT_RULES = [
         "threshold_unit": "HOURS",
         "notify_facility_supervisor": True,
         "notify_lga_coordinator": True,
+        "notify_state_supervisor": True,
         "send_sms": True,
-        "sms_template_key": "urgent_follow_up",
+        "sms_template_key": "result_waiting",
+        # 4 hours after the facility supervisor, so 6 after result entry.
         "escalate_after_hours": 4,
     },
     {

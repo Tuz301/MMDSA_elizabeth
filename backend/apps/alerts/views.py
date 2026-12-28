@@ -11,6 +11,7 @@ deadline breaks ties.
 from __future__ import annotations
 
 import django_filters
+from django.db import transaction
 from django.db.models import Case, IntegerField, When
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
@@ -70,6 +71,8 @@ class AlertViewSet(ScopedReadOnlyModelViewSet):
     serializer_class = AlertSerializer
     filterset_class = AlertFilter
     ordering_fields = ["raised_at", "acknowledge_by"]
+    # Not the title: it holds free text written by the rule engine.
+    search_fields = ["facility__code", "assigned_mentor_mother__staff_code"]
 
     def get_queryset(self):
         return (
@@ -90,8 +93,9 @@ class AlertViewSet(ScopedReadOnlyModelViewSet):
 
     @extend_schema(request=None, responses=AlertSerializer)
     @action(detail=True, methods=["post"])
+    @transaction.atomic
     def acknowledge(self, request, pk=None):
-        alert = self.get_object()
+        alert = self.get_locked_object()
         alert.acknowledge(user=request.user, channel="APP")
         # The model method no-ops on RESOLVED and CANCELLED; returning the row
         # either way lets a stale client converge on the true state.
@@ -99,11 +103,17 @@ class AlertViewSet(ScopedReadOnlyModelViewSet):
 
     @extend_schema(request=AlertResolveSerializer, responses=AlertSerializer)
     @action(detail=True, methods=["post"])
+    @transaction.atomic
     def resolve(self, request, pk=None):
         serializer = AlertResolveSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        alert = self.get_object()
-        if alert.status == Alert.Status.OPEN:
+        alert = self.get_locked_object()
+        if alert.status == Alert.Status.RESOLVED:
+            # Write-once, for the same reason as the acknowledgement.
+            return Response(self.get_serializer(alert).data)
+        # Test the timestamp, not the status. An escalated alert is also
+        # unacknowledged, and is the one whose delay matters most.
+        if alert.acknowledged_at is None and alert.status != Alert.Status.CANCELLED:
             return Response(
                 {"detail": (
                     "Acknowledge the alert before resolving it. Resolution "

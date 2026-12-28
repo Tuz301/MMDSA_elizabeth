@@ -35,7 +35,7 @@ def _jwks() -> Any:
     if _jwks_cache["keys"] and time.time() - _jwks_cache["fetched_at"] < ttl:
         return _jwks_cache["keys"]
 
-    client = jwt.PyJWKClient(f"{_issuer()}/.well-known/jwks.json")
+    client = jwt.PyJWKClient(f"{_issuer()}/.well-known/jwks.json", timeout=5)
     _jwks_cache["keys"] = client
     _jwks_cache["fetched_at"] = time.time()
     return client

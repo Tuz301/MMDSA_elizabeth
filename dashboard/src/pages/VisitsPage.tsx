@@ -18,70 +18,46 @@ import {
   useVisits,
 } from "../api/hooks";
 import type { GeospatialAnomaly, HomeVisit, Me } from "../api/types";
-import { formatDate, formatDateTime } from "../lib/format";
+import { formatDate, formatDateTime, words } from "../lib/format";
 import {
-  Empty,
+  CodeSearch,
+  type Column,
   ErrorBanner,
   Modal,
   StatusPill,
-  TruncationNote,
+  Tabs,
+  useListState,
+  useTab,
+  Worklist,
 } from "../components/ui";
+
+const TABS = [
+  ["review", "Needs review"],
+  ["all", "All visits"],
+  ["anomalies", "Anomalies"],
+  ["sync", "Handset sync"],
+] as const;
 
 export function VisitsPage() {
   const me = useOutletContext<Me>();
-  const [tab, setTab] = useState<"review" | "all" | "anomalies" | "sync">(
-    "review",
-  );
+  const [tab, setTab] = useTab(TABS);
 
   return (
     <>
       <h1>Home visits</h1>
       <p className="subtitle">
         The location verdict is computed on the server. A flagged visit is
-        usually genuine — a wrong household point, a weak fix under a roof.
+        usually genuine: a wrong household point, or a weak signal under a roof.
       </p>
 
-      <div className="tabs" role="tablist">
-        <button
-          role="tab"
-          aria-selected={tab === "review"}
-          className={tab === "review" ? "active" : ""}
-          onClick={() => setTab("review")}
-        >
-          Needs review
-        </button>
-        <button
-          role="tab"
-          aria-selected={tab === "all"}
-          className={tab === "all" ? "active" : ""}
-          onClick={() => setTab("all")}
-        >
-          All visits
-        </button>
-        <button
-          role="tab"
-          aria-selected={tab === "anomalies"}
-          className={tab === "anomalies" ? "active" : ""}
-          onClick={() => setTab("anomalies")}
-        >
-          Anomalies
-        </button>
-        <button
-          role="tab"
-          aria-selected={tab === "sync"}
-          className={tab === "sync" ? "active" : ""}
-          onClick={() => setTab("sync")}
-        >
-          Handset sync
-        </button>
-      </div>
-
-      {tab === "review" && (
-        <VisitsTable filters={{ pending_review: "true" }} me={me} reviewMode />
-      )}
-      {tab === "all" && <VisitsTable filters={{}} me={me} />}
-      {tab === "anomalies" && <AnomaliesTab me={me} />}
-      {tab === "sync" && <SyncTab />}
+      <Tabs label="Home visits" tabs={TABS} value={tab} onChange={setTab}>
+        {tab === "review" && (
+          <VisitsTable key="review" filters={{ pending_review: "true" }} me={me} reviewMode />
+        )}
+        {tab === "all" && <VisitsTable key="all" filters={{}} me={me} />}
+        {tab === "anomalies" && <AnomaliesTab me={me} />}
+        {tab === "sync" && <SyncTab />}
+      </Tabs>
     </>
   );
 }
@@ -95,83 +71,74 @@ function VisitsTable({
   me: Me;
   reviewMode?: boolean;
 }) {
-  const visits = useVisits(filters);
+  const list = useListState(filters);
+  const visits = useVisits(list.params);
   const review = useReviewVisit();
   const [reviewing, setReviewing] = useState<HomeVisit | null>(null);
   const [outcome, setOutcome] = useState("");
 
-  // The review queue is filtered on the server. A client-side filter over a
-  // truncated page would quietly drop the oldest unreviewed visits once the
-  // queue grows past the page size.
-  const rows = visits.data?.results ?? [];
+  const columns: Column<HomeVisit>[] = [
+    { head: "Date", nowrap: true, cell: (visit) => formatDate(visit.visit_date) },
+    { head: "Client", code: true, cell: (visit) => visit.client },
+    { head: "Mentor mother", code: true, cell: (visit) => visit.mentor_mother },
+    { head: "Purpose", cell: (visit) => words(visit.purpose) },
+    { head: "Result", cell: (visit) => words(visit.result) },
+    {
+      head: "Location",
+      cell: (visit) => (
+        <>
+          <StatusPill value={visit.location_status} />
+          {visit.distance_from_household_metres !== null && (
+            <div className="detail">
+              {Math.round(visit.distance_from_household_metres).toLocaleString("en-NG")} m from
+              household
+            </div>
+          )}
+        </>
+      ),
+    },
+    {
+      head: reviewMode ? "Why flagged" : "Review",
+      cell: (visit) =>
+        reviewMode
+          ? visit.review_reason
+          : visit.reviewed_at
+            ? `${visit.review_outcome} (${formatDate(visit.reviewed_at)})`
+            : visit.flagged_for_review
+              ? "Awaiting review"
+              : "—",
+    },
+  ];
+  if (reviewMode && me.may_enter_clinical_data) {
+    columns.push({
+      head: "Record",
+      action: true,
+      cell: (visit) => (
+        <button
+          className="secondary"
+          onClick={() => {
+            setOutcome("");
+            setReviewing(visit);
+          }}
+        >
+          Record review
+        </button>
+      ),
+    });
+  }
 
   return (
     <>
-      <ErrorBanner error={visits.error ?? review.error} />
-      {rows.length === 0 ? (
-        <Empty>
-          {reviewMode ? "No visits are waiting for review." : "No visits in your scope yet."}
-        </Empty>
-      ) : (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Date</th>
-                <th>Client</th>
-                <th>Mentor mother</th>
-                <th>Purpose</th>
-                <th>Result</th>
-                <th>Location</th>
-                <th>{reviewMode ? "Why flagged" : "Review"}</th>
-                {reviewMode && me.may_enter_clinical_data && <th></th>}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((visit) => (
-                <tr key={visit.id}>
-                  <td>{formatDate(visit.visit_date)}</td>
-                  <td className="code">{visit.client}</td>
-                  <td className="code">{visit.mentor_mother}</td>
-                  <td>{visit.purpose.replaceAll("_", " ")}</td>
-                  <td>{visit.result.replaceAll("_", " ")}</td>
-                  <td>
-                    <StatusPill value={visit.location_status} />
-                    {visit.distance_from_household_metres !== null && (
-                      <div style={{ fontSize: 12, color: "var(--ink-soft)" }}>
-                        {Math.round(visit.distance_from_household_metres)} m from household
-                      </div>
-                    )}
-                  </td>
-                  <td style={{ maxWidth: 280 }}>
-                    {reviewMode
-                      ? visit.review_reason
-                      : visit.reviewed_at
-                        ? `${visit.review_outcome} (${formatDate(visit.reviewed_at)})`
-                        : visit.flagged_for_review
-                          ? "awaiting review"
-                          : "—"}
-                  </td>
-                  {reviewMode && me.may_enter_clinical_data && (
-                    <td>
-                      <button
-                        className="subtle"
-                        onClick={() => {
-                          setOutcome("");
-                          setReviewing(visit);
-                        }}
-                      >
-                        Record review…
-                      </button>
-                    </td>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <TruncationNote shown={rows.length} total={visits.data?.count} />
-        </div>
-      )}
+      <div className="toolbar">
+        <CodeSearch label="Client or staff code" onSearch={list.setSearch} />
+      </div>
+      <Worklist
+        label={reviewMode ? "Visits to review" : "Home visits"}
+        query={visits}
+        list={list}
+        empty={reviewMode ? "No visits are waiting for review." : "No visits in your scope yet."}
+        columns={columns}
+      />
 
       {reviewing && (
         <Modal title="Record the review" onClose={() => setReviewing(null)}>
@@ -179,6 +146,7 @@ function VisitsTable({
             {reviewing.review_reason ||
               "Speak with the mentor mother first. An unverified visit is usually genuine."}
           </p>
+          <ErrorBanner error={review.error} />
           <div className="field">
             <label htmlFor="review-outcome">What you found</label>
             <textarea
@@ -212,69 +180,57 @@ function VisitsTable({
 }
 
 function AnomaliesTab({ me }: { me: Me }) {
-  const anomalies = useAnomalies({ disposition: "OPEN" });
+  const list = useListState({ disposition: "OPEN" });
+  const anomalies = useAnomalies(list.params);
   const disposition = useAnomalyDisposition();
   const [reviewing, setReviewing] = useState<GeospatialAnomaly | null>(null);
   const [kind, setKind] = useState("EXPLAINED");
   const [note, setNote] = useState("");
-  const rows = anomalies.data?.results ?? [];
+  const columns: Column<GeospatialAnomaly>[] = [
+    { head: "Date", nowrap: true, cell: (anomaly) => formatDate(anomaly.detected_for_date) },
+    { head: "Mentor mother", code: true, cell: (anomaly) => anomaly.mentor_mother },
+    { head: "Pattern", cell: (anomaly) => words(anomaly.kind) },
+    { head: "Confidence", cell: (anomaly) => words(anomaly.confidence) },
+    { head: "What was measured", cell: (anomaly) => anomaly.detail },
+  ];
+  if (me.may_enter_clinical_data) {
+    columns.push({
+      head: "Record",
+      action: true,
+      cell: (anomaly) => (
+        <button
+          className="secondary"
+          onClick={() => {
+            setKind("EXPLAINED");
+            setNote("");
+            setReviewing(anomaly);
+          }}
+        >
+          Record review
+        </button>
+      ),
+    });
+  }
 
   return (
     <>
-      <ErrorBanner error={anomalies.error ?? disposition.error} />
       <p className="subtitle">
         A pattern the detection job noticed across visits. An anomaly is a
         prompt for a conversation with the mentor mother, never a finding of
         misconduct.
       </p>
-      {rows.length === 0 ? (
-        <Empty>No anomalies are waiting for review.</Empty>
-      ) : (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Date</th>
-                <th>Mentor mother</th>
-                <th>Pattern</th>
-                <th>Confidence</th>
-                <th>What was measured</th>
-                {me.may_enter_clinical_data && <th></th>}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((anomaly) => (
-                <tr key={anomaly.id}>
-                  <td>{formatDate(anomaly.detected_for_date)}</td>
-                  <td className="code">{anomaly.mentor_mother}</td>
-                  <td>{anomaly.kind.replaceAll("_", " ")}</td>
-                  <td>{anomaly.confidence}</td>
-                  <td style={{ maxWidth: 320 }}>{anomaly.detail}</td>
-                  {me.may_enter_clinical_data && (
-                    <td>
-                      <button
-                        className="subtle"
-                        onClick={() => {
-                          setKind("EXPLAINED");
-                          setNote("");
-                          setReviewing(anomaly);
-                        }}
-                      >
-                        Record review…
-                      </button>
-                    </td>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <TruncationNote shown={rows.length} total={anomalies.data?.count} />
-        </div>
-      )}
+      <Worklist
+        label="Anomalies"
+        query={anomalies}
+        list={list}
+        empty="No anomalies are waiting for review."
+        columns={columns}
+      />
 
       {reviewing && (
         <Modal title="Record the conversation" onClose={() => setReviewing(null)}>
           <p style={{ marginTop: 0, color: "var(--ink-soft)" }}>{reviewing.detail}</p>
+          <ErrorBanner error={disposition.error} />
           <div className="field">
             <label htmlFor="anomaly-disposition">What the conversation found</label>
             <select
@@ -324,55 +280,34 @@ function AnomaliesTab({ me }: { me: Me }) {
 }
 
 function SyncTab() {
-  const batches = useSyncBatches();
-  const rows = batches.data?.results ?? [];
+  const list = useListState();
+  const batches = useSyncBatches(list.params);
 
+  // No red rows here: a red row naming a person invites the blame framing the
+  // programme forbids.
   return (
     <>
-      <ErrorBanner error={batches.error} />
       <p className="subtitle">
-        A handset that has not synchronised is holding visit records nobody
-        can act on.
+        A handset that has not synchronised holds visit records nobody can act on.
       </p>
-      {rows.length === 0 ? (
-        <Empty>No synchronisation batches yet.</Empty>
-      ) : (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>When</th>
-                <th>User</th>
-                <th>Device</th>
-                <th>Status</th>
-                <th>Accepted</th>
-                <th>Rejected</th>
-                <th>Backlog</th>
-              </tr>
-            </thead>
-            {/* No red rows here: a red row naming a person invites the blame
-                framing the programme forbids. The SLA'd SYNC_BACKLOG alert
-                covers the breach case. */}
-            <tbody>
-              {rows.map((batch) => (
-                <tr key={batch.id}>
-                  <td>{formatDateTime(batch.created_at)}</td>
-                  <td>{batch.user}</td>
-                  <td className="code">{batch.device_id.slice(0, 12)}</td>
-                  <td><StatusPill value={batch.status} /></td>
-                  <td>{batch.records_accepted}/{batch.records_submitted}</td>
-                  <td>{batch.records_rejected || "—"}</td>
-                  <td>
-                    {batch.backlog_hours !== null
-                      ? `${Math.round(batch.backlog_hours)} h`
-                      : "—"}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      <Worklist
+        label="Synchronisation batches"
+        query={batches}
+        list={list}
+        empty="No synchronisation batches yet."
+        columns={[
+          { head: "When", nowrap: true, cell: (batch) => formatDateTime(batch.created_at) },
+          { head: "User", cell: (batch) => batch.user },
+          { head: "Device", code: true, cell: (batch) => batch.device_id.slice(0, 12) },
+          { head: "Status", cell: (batch) => <StatusPill value={batch.status} /> },
+          { head: "Accepted", cell: (batch) => `${batch.records_accepted} of ${batch.records_submitted}` },
+          { head: "Rejected", cell: (batch) => batch.records_rejected || "—" },
+          {
+            head: "Oldest record",
+            cell: (batch) => (batch.backlog_hours !== null ? `${Math.round(batch.backlog_hours)} h` : "—"),
+          },
+        ]}
+      />
     </>
   );
 }

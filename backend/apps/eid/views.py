@@ -46,6 +46,7 @@ class EidAppointmentViewSet(ScopedModelViewSet):
     http_method_names = ["get", "post", "head", "options"]
     filterset_class = EidAppointmentFilter
     ordering_fields = ["due_date"]
+    search_fields = ["infant__baby_code"]
 
     def _transition(self, appointment, allowed_from, message):
         if appointment.status not in allowed_from:
@@ -57,10 +58,11 @@ class EidAppointmentViewSet(ScopedModelViewSet):
 
     @extend_schema(request=AppointmentAttendedSerializer, responses=EidAppointmentSerializer)
     @action(detail=True, methods=["post"])
+    @transaction.atomic
     def attended(self, request, pk=None):
         serializer = AppointmentAttendedSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        appointment = self.get_object()
+        appointment = self.get_locked_object()
         refusal = self._transition(
             appointment,
             {EidAppointment.Status.SCHEDULED, EidAppointment.Status.RESCHEDULED},
@@ -81,8 +83,9 @@ class EidAppointmentViewSet(ScopedModelViewSet):
 
     @extend_schema(request=None, responses=EidAppointmentSerializer)
     @action(detail=True, methods=["post"])
+    @transaction.atomic
     def missed(self, request, pk=None):
-        appointment = self.get_object()
+        appointment = self.get_locked_object()
         refusal = self._transition(
             appointment,
             {EidAppointment.Status.SCHEDULED, EidAppointment.Status.RESCHEDULED},
@@ -96,10 +99,11 @@ class EidAppointmentViewSet(ScopedModelViewSet):
 
     @extend_schema(request=AppointmentRescheduleSerializer, responses=EidAppointmentSerializer)
     @action(detail=True, methods=["post"])
+    @transaction.atomic
     def reschedule(self, request, pk=None):
         serializer = AppointmentRescheduleSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        appointment = self.get_object()
+        appointment = self.get_locked_object()
         refusal = self._transition(
             appointment,
             {
@@ -129,6 +133,7 @@ class EidSampleViewSet(ScopedModelViewSet):
     permission_classes = [IsActiveHealthWorker, CanEnterClinicalData]
     filterset_class = EidSampleFilter
     ordering_fields = ["collected_on", "result_entered_at"]
+    search_fields = ["sample_identifier", "appointment__infant__baby_code"]
 
     def get_queryset(self):
         unacknowledged_positive_first = Case(
@@ -168,6 +173,7 @@ class EidSampleViewSet(ScopedModelViewSet):
 
     @extend_schema(request=SampleResultSerializer, responses=EidSampleSerializer)
     @action(detail=True, methods=["post"])
+    @transaction.atomic
     def result(self, request, pk=None):
         """
         Enter the laboratory result.
@@ -181,7 +187,7 @@ class EidSampleViewSet(ScopedModelViewSet):
         """
         serializer = SampleResultSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        sample = self.get_object()
+        sample = self.get_locked_object()
 
         if sample.result != EidSample.Result.PENDING:
             return Response(
@@ -254,6 +260,7 @@ class EidSampleViewSet(ScopedModelViewSet):
 
     @extend_schema(request=None, responses=EidSampleSerializer)
     @action(detail=True, methods=["post"])
+    @transaction.atomic
     def acknowledge(self, request, pk=None):
         """
         Acknowledge an entered result.
@@ -264,7 +271,7 @@ class EidSampleViewSet(ScopedModelViewSet):
         alert in the same transaction, so the alert record and the sample
         record cannot contradict each other.
         """
-        sample = self.get_object()
+        sample = self.get_locked_object()
         if sample.result_entered_at is None or sample.result == EidSample.Result.PENDING:
             return Response(
                 {"detail": "No result has been entered yet, so there is nothing to acknowledge."},
@@ -295,8 +302,9 @@ class EidSampleViewSet(ScopedModelViewSet):
 
     @extend_schema(request=None, responses=EidSampleSerializer)
     @action(detail=True, methods=["post"], url_path="caregiver-informed")
+    @transaction.atomic
     def caregiver_informed(self, request, pk=None):
-        sample = self.get_object()
+        sample = self.get_locked_object()
         if sample.result_acknowledged_at is None:
             return Response(
                 {"detail": "Acknowledge the result before recording that the caregiver was informed."},
@@ -321,6 +329,7 @@ class ArtLinkageViewSet(ScopedModelViewSet):
     permission_classes = [IsActiveHealthWorker, CanEnterClinicalData]
     filterset_class = ArtLinkageFilter
     ordering_fields = ["created_at", "art_start_date"]
+    search_fields = ["infant__baby_code"]
 
     #: Outcome the infant takes when the linkage reaches each status. REFUSED
     #: and UNREACHABLE are absent on purpose: the infant is still awaiting
