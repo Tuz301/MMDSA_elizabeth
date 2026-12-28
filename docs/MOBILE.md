@@ -78,6 +78,12 @@ can get an update. Do not put the key in the code: the repository is public.
 | Managed Google Play, private app | The pilot | Only phones of the programme see it. Updates are automatic |
 | Public Google Play | Not recommended | Everybody can see who made the app and what it is for |
 
+**Google checks the maker of each app.** From January 2027 Google starts to
+require, country by country, that a registered developer made each app on a phone,
+also when the app comes from an APK file. The date for Nigeria is not known. A
+private app in managed Google Play does not need this. Use that way for the pilot,
+or register the programme as a developer before the pilot starts.
+
 The name and the picture of the app say nothing about health. Do not change that.
 
 ## What the emulator test proves
