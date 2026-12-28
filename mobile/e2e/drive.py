@@ -107,8 +107,20 @@ def network(on: bool) -> None:
 
 
 def start() -> None:
-    sh(f"monkey -p {APP} -c android.intent.category.LAUNCHER 1")
-    time.sleep(3)
+    """Opens the app, and says so if it does not stay open."""
+    for attempt in range(4):
+        said = sh(f"am start -W -n {APP}/.MainActivity")
+        time.sleep(3)
+        if APP in sh("dumpsys window | grep mCurrentFocus"):
+            return
+        print("INFO the app is not in front, try", attempt + 1, "|", " ".join(said.split())[:200])
+        print("  running:", sh(f"pidof {APP}").strip() or "no", "| front:", sh("dumpsys window | grep mCurrentFocus").strip()[:200])
+        crash = adb("logcat", "-b", "crash", "-d", "-v", "brief")
+        if APP in crash:
+            print(crash[-6000:])
+            bad.append("crash")
+            sys.exit(1)
+        time.sleep(10)
 
 
 def visits_on_server() -> int:
@@ -147,6 +159,9 @@ adb("logcat", "-c")
 # -- In ---------------------------------------------------------------------
 start()
 ok("the app opens", find("Start as a mentor mother", 90))
+if bad:
+    print(adb("logcat", "-d", "-v", "brief", "*:W")[-6000:])
+    sys.exit(1)
 shot("1-signin")
 tap("Start as a mentor mother")
 ok("asks for four numbers", find("Choose four numbers", 60))
