@@ -16,6 +16,8 @@ export default defineConfig({
     },
   },
   test: {
+    // readable.test.ts reads the stylesheet. The default hands it an empty one.
+    css: true,
     environment: "jsdom",
     setupFiles: ["src/test/setup.ts"],
     globals: true,
