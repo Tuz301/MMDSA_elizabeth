@@ -157,3 +157,38 @@ def test_the_nightly_reload_works_on_later_dates(days_ahead, monkeypatch):
     assert summary["eid_cascade"]["unacknowledged_positives_now"] == 3
     assert summary["eid_cascade"]["relay_delay_median_hours_positive"] is not None
     assert summary["art_linkage"]["cohort_size"] > 0
+
+
+def test_the_demonstration_shows_reminders_and_sends_none(monkeypatch):
+    from apps.messaging import whatsapp
+    from apps.messaging.models import OutboundMessage
+
+    monkeypatch.setattr(whatsapp.urllib.request, "urlopen", lambda *a, **k: 1 / 0)
+    before = OutboundMessage.objects.count()
+    assert whatsapp.run_reminder("tasks_today")["queued"] == 0
+    assert OutboundMessage.objects.count() == before
+    page = enter_as("FACILITY_SUPERVISOR").get("/api/v1/messaging/reminders/").json()
+    assert page["connected"] is False
+    assert page["sent"] > 0
+
+
+def test_the_position_and_words_of_a_tester_are_never_stored():
+    import uuid
+
+    from django.utils import timezone
+
+    from apps.visits.models import HomeVisit
+
+    phone = enter_as("MENTOR_MOTHER")
+    family = phone.get("/api/v1/visits/sync/caseload/").json()["clients"][0]["code"]
+    visit = str(uuid.uuid4())
+    answer = phone.post("/api/v1/visits/sync/push/", {"device_id": "t", "visits": [{
+        "id": visit, "client": family, "purpose": "ROUTINE", "result": "COMPLETED",
+        "visit_date": str(timezone.localdate()), "notes": "Amina at number 4",
+        "latitude": "6.524400", "longitude": "3.379200", "location_accuracy_metres": 12,
+    }]}, format="json").json()
+    assert answer["accepted"] == [visit]
+    stored = HomeVisit.objects.get(pk=visit)
+    assert "Amina" not in stored.notes
+    assert not str(stored.latitude).startswith("6.5244")
+    assert stored.location_status in {"VERIFIED", "NO_FIX"}

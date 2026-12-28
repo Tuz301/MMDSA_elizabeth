@@ -1,4 +1,4 @@
-"""SMS dispatch and delivery reconciliation."""
+"""Dispatch, reminders and delivery reconciliation."""
 
 from celery import shared_task
 
@@ -21,3 +21,10 @@ def reconcile_delivery_reports() -> dict:
     from .gateway import reconcile
 
     return reconcile()
+
+
+@shared_task(name="apps.messaging.tasks.send_reminder")
+def send_reminder(key: str) -> dict:
+    from .whatsapp import run_reminder
+
+    return run_reminder(key)

@@ -26,6 +26,7 @@ import logging
 import uuid
 
 from django.db import transaction
+from django.db.models import Max, Min, Prefetch
 from django.utils import timezone
 from rest_framework import serializers, status
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
@@ -302,6 +303,85 @@ def pull(request):
     )
 
 
+@extend_schema(
+    responses=OpenApiTypes.OBJECT,
+    description="The families and tasks of one mentor mother, for her phone. Codes only.",
+)
+@api_view(["GET"])
+@permission_classes([IsActiveHealthWorker])
+@throttle_classes([ScopedRateThrottle])
+def caseload(request):
+    """
+    Everything the phone needs to work a day without a network.
+
+    Codes only. The phone stores this answer, and a phone can be lost or read by
+    somebody else in the house. The app asks for a name when it is connected,
+    shows it, and does not keep it. Each such look is in the audit trail.
+    """
+    from apps.eid.models import EidAppointment
+    from apps.messaging.guidance import tasks_for
+
+    profile = getattr(request.user, "mentor_mother_profile", None)
+    if profile is None or profile.status != MentorMother.Status.ACTIVE:
+        return Response(
+            {"detail": "The phone app is for an active mentor mother."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    clients = (
+        Client.objects.filter(
+            mentor_mother=profile,
+            status__in=[Client.Status.ACTIVE, Client.Status.LOST_TO_FOLLOW_UP],
+        )
+        .prefetch_related(
+            Prefetch(
+                "infants",
+                queryset=Infant.objects.exclude(
+                    outcome__in=[Infant.Outcome.DECEASED, Infant.Outcome.TRANSFERRED]
+                ).order_by("-date_of_birth"),
+            )
+        )
+        .annotate(last_visit=Max("home_visits__visit_date"))
+        .order_by("client_code")
+    )
+    due = dict(
+        EidAppointment.objects.filter(
+            infant__mother__mentor_mother=profile,
+            status__in=[EidAppointment.Status.SCHEDULED, EidAppointment.Status.RESCHEDULED],
+            due_date__gte=timezone.localdate(),
+        )
+        .values_list("infant_id")
+        .annotate(first=Min("due_date"))
+    )
+    return Response(
+        {
+            "server_time": timezone.now().isoformat(),
+            "staff_code": profile.staff_code,
+            "facility": profile.facility.name,
+            "clients": [
+                {
+                    "code": client.client_code,
+                    "last_visit": client.last_visit,
+                    "infants": [
+                        {"code": infant.baby_code, "next_appointment": due.get(infant.pk)}
+                        for infant in client.infants.all()
+                    ],
+                }
+                for client in clients
+            ],
+            "tasks": [
+                {
+                    "text": task.text,
+                    "urgent": task.urgent,
+                    "client": task.client_code or None,
+                    "infant": task.baby_code or None,
+                }
+                for task in tasks_for([profile])[profile.pk]
+            ],
+        }
+    )
+
+
 def _resolve_mentor_mother(client: Client) -> MentorMother | None:
     return client.mentor_mother
 
@@ -321,3 +401,4 @@ def _parse_timestamp(value: str):
 # function, or set while the view runs, is never seen and applies no limit.
 push.cls.throttle_scope = "sync"
 pull.cls.throttle_scope = "sync"
+caseload.cls.throttle_scope = "sync"

@@ -80,7 +80,7 @@ function normalizeError(status: number, body: unknown): ApiError {
     409: "The record has moved on since you loaded it. Check its current state.",
     429: "Too many requests. Wait a moment and try again.",
   };
-  return new ApiError(status, fallback[status] ?? `The server returned ${status}.`);
+  return new ApiError(status, fallback[status] ?? `This did not load. The server has a problem.`);
 }
 
 function readCookie(name: string): string | null {

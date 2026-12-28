@@ -24,11 +24,13 @@ REST_FRAMEWORK["DEFAULT_AUTHENTICATION_CLASSES"] = [  # noqa: F405
 # shortcut: counts live in each server process, move to a shared cache if the
 # link is ever abused.
 REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]["user"] = "6000/hour"  # noqa: F405
+REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]["sync"] = "3000/hour"  # noqa: F405
 
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 # No message can leave this environment: there is no gateway key and no broker.
 TERMII["API_KEY"] = ""  # noqa: F405
+WHATSAPP["TOKEN"] = ""  # noqa: F405
 CELERY_TASK_ALWAYS_EAGER = True
 
 if os.environ.get("USE_SQLITE") == "1":

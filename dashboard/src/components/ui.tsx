@@ -21,6 +21,7 @@ import { useSearchParams } from "react-router-dom";
 import { ApiError } from "../api/client";
 import type { Paginated, Severity } from "../api/types";
 import { asCode, formatTime, words } from "../lib/format";
+import { Icon } from "./icons";
 
 export function SeverityPill({ severity }: { severity: Severity }) {
   const tone =
@@ -162,7 +163,6 @@ export function CodeSearch({
   label: string;
   onSearch: (term: string) => void;
 }) {
-  const id = useId();
   const [text, setText] = useState("");
   const term = text.trim();
   const sent = asCode(term);
@@ -182,76 +182,81 @@ export function CodeSearch({
 
   return (
     <div className="search">
-      <label htmlFor={id}>{label}</label>
+      <Icon name="search" />
       <input
-        id={id}
         type="search"
         autoComplete="off"
+        aria-label={label}
+        placeholder={label}
         value={text}
         onChange={(event) => setText(event.target.value)}
-        aria-describedby={looksLikeName ? `${id}-hint` : undefined}
       />
-      {looksLikeName && (
-        <span id={`${id}-hint`} className="subtle-text" role="status">
-          Search uses codes, not names.
-        </span>
-      )}
+      {looksLikeName && <p role="status">Search uses codes, not names.</p>}
     </div>
   );
 }
 
-export interface Column<T> {
-  head: string;
-  cell: (row: T) => ReactNode;
-  /** A programme code: monospace, never broken across lines. */
-  code?: boolean;
-  /** A date or a time, kept on one line where there is room. */
-  nowrap?: boolean;
-  /** Buttons. On a phone these get the full width of the card. */
-  action?: boolean;
+/** One choice from a few, as chips. The choice is kept in the address. */
+export function FilterChips<K extends string>({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: readonly (readonly [K, string])[];
+  value: K;
+  onChange: (key: K) => void;
+}) {
+  return (
+    <div className="filters" role="group" aria-label={label}>
+      {options.map(([key, name]) => (
+        <button key={key} aria-pressed={value === key} onClick={() => onChange(key)}>
+          {name}
+        </button>
+      ))}
+    </div>
+  );
 }
 
-export function DataTable<T extends { id: string }>({
+/** What a list shows for one record. Everything else is in its sheet. */
+export interface RowView {
+  title: ReactNode;
+  /** One short line. */
+  sub: ReactNode;
+  tag?: ReactNode;
+  urgent?: boolean;
+}
+
+export function ItemList<T extends { id: string }>({
   label,
   rows,
-  columns,
-  isUrgent,
+  row,
+  onOpen,
 }: {
   label: string;
   rows: T[];
-  columns: Column<T>[];
-  isUrgent?: (row: T) => boolean;
+  row: (item: T) => RowView;
+  onOpen: (item: T) => void;
 }) {
-  // The roles are explicit because the phone layout changes the display of
-  // these elements, and a browser then stops treating them as a table.
   return (
-    <div className="table-wrap" role="region" aria-label={label} tabIndex={0}>
-      <table className="data-table" role="table">
-        <thead role="rowgroup">
-          <tr role="row">
-            {columns.map((c) => (
-              <th key={c.head} role="columnheader" scope="col">{c.head}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody role="rowgroup">
-          {rows.map((row) => (
-            <tr key={row.id} role="row" className={isUrgent?.(row) ? "row-urgent" : ""}>
-              {columns.map((c) => (
-                <td
-                  key={c.head}
-                  role="cell"
-                  data-label={c.head}
-                  className={[c.code && "code", c.nowrap && "nowrap", c.action && "action"].filter(Boolean).join(" ")}
-                >
-                  <div>{c.cell(row)}</div>
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <ul className="items" aria-label={label}>
+      {rows.map((item) => {
+        const { title, sub, tag, urgent } = row(item);
+        return (
+          <li key={item.id}>
+            <button className={`item ${urgent ? "urgent" : ""}`} onClick={() => onOpen(item)}>
+              <span className="item-text">
+                <strong>{title}</strong>
+                <span>{sub}</span>
+              </span>
+              {tag}
+              <Icon name="next" />
+            </button>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -260,14 +265,14 @@ export function Worklist<T extends { id: string }>({
   list,
   label,
   empty,
-  ...table
+  ...items
 }: {
   query: UseQueryResult<Paginated<T>>;
   list: ReturnType<typeof useListState>;
   label: string;
   empty: ReactNode;
-  columns: Column<T>[];
-  isUrgent?: (row: T) => boolean;
+  row: (item: T) => RowView;
+  onOpen: (item: T) => void;
 }) {
   const { data } = query;
   const { page, setPage, search } = list;
@@ -288,7 +293,7 @@ export function Worklist<T extends { id: string }>({
         <Empty>{search ? `No code matches “${search}”.` : empty}</Empty>
       ) : (
         <>
-          <DataTable label={label} rows={data.results} {...table} />
+          <ItemList label={label} rows={data.results} {...items} />
           <nav className="pager" aria-label={`${label}, pages`}>
             <span>
               {page * PAGE_SIZE + 1}–{page * PAGE_SIZE + data.results.length} of{" "}
@@ -316,9 +321,26 @@ export function Worklist<T extends { id: string }>({
 /** Tabs kept in the address, so Back, reload and a link all land correctly. */
 export function useTab<K extends string>(tabs: readonly (readonly [K, string])[]) {
   const [params, setParams] = useSearchParams();
-  const asked = params.get("tab");
-  const tab = tabs.find(([key]) => key === asked)?.[0] ?? tabs[0][0];
-  return [tab, (key: K) => setParams({ tab: key })] as const;
+  return [choice(params, "tab", tabs), (key: K) => setParams({ tab: key })] as const;
+}
+
+/** The filter chosen inside a tab, kept in the address beside it. */
+export function useShown<K extends string>(options: readonly (readonly [K, string])[]) {
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("tab");
+  return [
+    choice(params, "show", options),
+    (key: K) => setParams({ ...(tab && { tab }), show: key }),
+  ] as const;
+}
+
+function choice<K extends string>(
+  params: URLSearchParams,
+  name: string,
+  options: readonly (readonly [K, string])[],
+): K {
+  const asked = params.get(name);
+  return options.find(([key]) => key === asked)?.[0] ?? options[0][0];
 }
 
 export function Tabs<K extends string>({
@@ -374,21 +396,30 @@ export function Tabs<K extends string>({
 
 // -- Dialogs and confirmations ------------------------------------------------
 
+/** How far down a finger drags a sheet before it closes. */
+const DRAG_TO_CLOSE_PX = 110;
+
 /**
- * The browser's own dialog element: it holds focus inside, closes on Escape
- * and returns focus to the button that opened it. A click outside does
- * nothing, because a slip of the mouse must not discard a half-written note.
+ * A sheet: from the bottom on a phone, from the side on a computer.
+ *
+ * It is the browser's own dialog element, which holds focus inside, closes on
+ * Escape and on the Android back gesture, and returns focus to the row that
+ * opened it. A sheet with a form (keep) ignores a tap outside and a drag,
+ * because a slip must not discard a half-written note.
  */
-export function Modal({
+export function Sheet({
   title,
   onClose,
+  keep = false,
   children,
 }: {
-  title: string;
+  title: ReactNode;
   onClose: () => void;
+  keep?: boolean;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const start = useRef<number | null>(null);
   const id = useId();
 
   useEffect(() => {
@@ -401,19 +432,142 @@ export function Modal({
     };
   }, []);
 
+  function moveTo(distance: number) {
+    if (ref.current) ref.current.style.translate = distance > 0 ? `0 ${distance}px` : "";
+  }
+
   return (
     <dialog
       ref={ref}
-      className="modal"
+      className="sheet"
       aria-labelledby={id}
       onCancel={(event) => {
         event.preventDefault();
         onClose();
       }}
+      onClick={(event) => {
+        if (!keep && event.target === event.currentTarget) onClose();
+      }}
     >
-      <h2 id={id}>{title}</h2>
-      {children}
+      <div className="sheet-body">
+        <header
+          onPointerDown={(event) => {
+            if (keep || (event.target as Element).closest("button")) return;
+            // Only where the sheet comes from the bottom.
+            if (!window.matchMedia("(max-width: 800px)").matches) return;
+            start.current = event.clientY;
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onPointerMove={(event) => {
+            if (start.current !== null) moveTo(event.clientY - start.current);
+          }}
+          onPointerUp={(event) => {
+            if (start.current === null) return;
+            const distance = event.clientY - start.current;
+            start.current = null;
+            if (distance > DRAG_TO_CLOSE_PX) onClose();
+            else moveTo(0);
+          }}
+          onPointerCancel={() => {
+            start.current = null;
+            moveTo(0);
+          }}
+        >
+          {!keep && <i className="grip" aria-hidden="true" />}
+          <h2 id={id}>{title}</h2>
+          <button className="close" aria-label="Close" onClick={onClose}>
+            <Icon name="close" />
+          </button>
+        </header>
+        {children}
+      </div>
     </dialog>
+  );
+}
+
+/** A form in a sheet. */
+export function Modal(props: { title: ReactNode; onClose: () => void; children: ReactNode }) {
+  return <Sheet keep {...props} />;
+}
+
+/** On or off, at once. The label is the words beside it. */
+export function Switch({
+  label,
+  on,
+  onChange,
+  disabled,
+}: {
+  label: string;
+  on: boolean;
+  onChange: (on: boolean) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      className="switch"
+      aria-checked={on}
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={() => onChange(!on)}
+    />
+  );
+}
+
+/** Labelled facts. A fact with nothing to say is left out. */
+export function Facts({ items }: { items: [label: string, value: ReactNode][] }) {
+  return (
+    <dl className="facts">
+      {items
+        .filter(([, value]) => value !== null && value !== undefined && value !== "" && value !== "—")
+        .map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+    </dl>
+  );
+}
+
+export interface Step {
+  name: string;
+  /** Set when the step is complete. */
+  done?: ReactNode;
+}
+
+/** Progress along a fixed path, like a delivery. The first open step is next. */
+export function Tracker({ steps }: { steps: Step[] }) {
+  const next = steps.findIndex((step) => step.done === undefined);
+  return (
+    <ol className="tracker">
+      {steps.map((step, i) => (
+        <li
+          key={step.name}
+          className={step.done !== undefined ? "done" : i === next ? "next" : ""}
+          aria-current={i === next ? "step" : undefined}
+        >
+          <i>{step.done !== undefined && <Icon name="check" size={18} />}</i>
+          <strong>{step.name}</strong>
+          <span>{step.done ?? (i === next ? "Next" : "")}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** A share as a ring, with a mark at the target. The number stands beside it. */
+export function Ring({ pct, target, warn }: { pct: number; target?: number; warn?: boolean }) {
+  return (
+    <svg className={`ring ${warn ? "warn" : ""}`} viewBox="0 0 44 44" aria-hidden="true">
+      <circle cx="22" cy="22" r="18" pathLength="100" />
+      <circle className="share" cx="22" cy="22" r="18" pathLength="100" strokeDasharray={`${pct} 100`} />
+      {target !== undefined && (
+        <line x1="22" x2="22" y1="0" y2="8" transform={`rotate(${target * 3.6} 22 22)`} />
+      )}
+    </svg>
   );
 }
 
@@ -438,5 +592,9 @@ export function SavedNotice() {
     };
   }, [client]);
 
-  return <div className="notice" role="status">{message && <span>{message}</span>}</div>;
+  return (
+    <div className="notice" role="status">
+      {message && <span><Icon name="check" /> {message}</span>}
+    </div>
+  );
 }

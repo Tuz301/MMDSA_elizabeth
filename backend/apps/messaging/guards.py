@@ -74,7 +74,9 @@ class GuardResult:
             )
 
 
-def check_outbound_body(body: str, *, allow_names: bool = False) -> GuardResult:
+def check_outbound_body(
+    body: str, *, allow_names: bool = False, limit: int = 320
+) -> GuardResult:
     """
     Check a rendered message body.
 
@@ -98,10 +100,10 @@ def check_outbound_body(body: str, *, allow_names: bool = False) -> GuardResult:
             if re.search(pattern, body, flags=re.IGNORECASE):
                 violations.append(f"The body appears to contain {description}.")
 
-    if len(body) > 320:
+    if len(body) > limit:
         violations.append(
-            f"The body is {len(body)} characters. The limit is 320, which is "
-            f"two message segments."
+            f"The body is {len(body)} characters. The limit is {limit}. An SMS "
+            f"of 320 is two segments."
         )
 
     return GuardResult(passed=not violations, violations=violations)

@@ -188,3 +188,68 @@ class TestPull:
     def test_a_malformed_since_value_is_refused(self, api_client, programme_settings):
         response = api_client.get(reverse("visits:sync-pull"), {"since": "yesterday"})
         assert response.status_code == 400
+
+
+@pytest.mark.django_db
+class TestCaseload:
+    URL = "/api/v1/visits/sync/caseload/"
+
+    @pytest.fixture
+    def phone(self, facility, mentor_mother):
+        from rest_framework.test import APIClient
+
+        from apps.accounts.models import Role, User
+
+        user = User.objects.create(
+            username="mm", cognito_sub="mm", role=Role.MENTOR_MOTHER, facility=facility
+        )
+        mentor_mother.user = user
+        mentor_mother.save()
+        client = APIClient()
+        client.force_authenticate(User.objects.get(pk=user.pk))
+        return client
+
+    def test_it_holds_her_families_and_tasks_and_no_identifier(self, phone, infant):
+        from django.core.management import call_command
+
+        from apps.alerts import engine
+        from apps.eid.models import EidAppointment
+
+        call_command("seed_programme", verbosity=0)
+        due = timezone.localdate() + dt.timedelta(days=2)
+        EidAppointment.objects.create(infant=infant, milestone="WEEK_6", due_date=due)
+        engine.evaluate_all_rules()
+
+        response = phone.get(self.URL)
+        body = response.json()
+        assert body["clients"] == [{
+            "code": "CL-TEST-001", "last_visit": None,
+            "infants": [{"code": infant.baby_code, "next_appointment": str(due)}],
+        }]
+        (task,) = body["tasks"]
+        assert (task["client"], task["infant"]) == ("CL-TEST-001", infant.baby_code)
+        assert "Remind the family" in task["text"]
+        text = response.content.decode()
+        assert "Test Client" not in text and "+234" not in text
+
+    def test_another_womans_families_are_not_in_it(self, phone, client_row, facility):
+        from apps.registry.models import MentorMother
+
+        client_row.mentor_mother = MentorMother.objects.create(
+            facility=facility, staff_code="MM-X", full_name="x", phone_number="+2348010000002"
+        )
+        client_row.save()
+        assert phone.get(self.URL).json()["clients"] == []
+
+    @pytest.mark.parametrize("change", [{"status": "TRANSFERRED"}, {"status": "DECEASED"}])
+    def test_a_family_that_left_is_not_in_it(self, phone, client_row, change):
+        type(client_row).objects.update(**change)
+        assert phone.get(self.URL).json()["clients"] == []
+
+    def test_only_an_active_mentor_mother_gets_it(self, phone, api_client, mentor_mother):
+        assert api_client.get(self.URL).status_code == 403
+        type(mentor_mother).objects.update(status="EXITED")
+        from apps.accounts.models import User
+
+        phone.force_authenticate(User.objects.get(username="mm"))
+        assert phone.get(self.URL).status_code == 403

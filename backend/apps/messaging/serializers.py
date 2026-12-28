@@ -30,11 +30,11 @@ class OutboundMessageSerializer(serializers.ModelSerializer):
     class Meta:
         model = OutboundMessage
         fields = [
-            "id", "template_key", "alert", "facility", "recipient_kind",
+            "id", "channel", "template_key", "alert", "facility", "recipient_kind",
             "recipient_reference", "render_arguments", "body_length",
             "segment_count", "status", "guard_violations",
             "provider_message_id", "provider_status_detail", "cost_naira",
-            "queued_at", "sent_at", "delivered_at", "attempt_count",
+            "queued_at", "sent_at", "delivered_at", "read_at", "attempt_count",
             "last_error", "expects_reply", "reply_received_at",
             "delivery_latency_seconds", "is_awaiting_reply", "created_at",
         ]
@@ -66,7 +66,7 @@ class InboundMessageSerializer(IdentifierGatedSerializerMixin, serializers.Model
     class Meta:
         model = InboundMessage
         fields = [
-            "id", "received_at", "raw_body", "parse_status",
+            "id", "channel", "received_at", "raw_body", "parse_status",
             "parsed_keyword", "parsed_code", "matched_message",
             "matched_alert", "mentor_mother", "action_taken", "created_at",
         ]
@@ -89,3 +89,25 @@ class MessageTemplateSerializer(serializers.ModelSerializer):
         if not result.passed:
             raise serializers.ValidationError(result.violations)
         return value
+
+
+class SwitchSerializer(serializers.Serializer):
+    on = serializers.BooleanField()
+
+
+class ReminderSerializer(serializers.Serializer):
+    key = serializers.CharField()
+    name = serializers.CharField()
+    time = serializers.CharField(help_text="West Africa Time, Monday to Saturday.")
+    text = serializers.CharField(help_text="The wording, with made-up codes.")
+    on = serializers.BooleanField()
+    last_run_at = serializers.DateTimeField(allow_null=True)
+
+
+class RemindersSerializer(serializers.Serializer):
+    connected = serializers.BooleanField()
+    may_switch = serializers.BooleanField()
+    reminders = ReminderSerializer(many=True)
+    sent = serializers.IntegerField(help_text="Reminders in the caller's area, 7 days.")
+    delivered = serializers.IntegerField()
+    texted_instead = serializers.IntegerField()

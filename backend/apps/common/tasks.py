@@ -45,7 +45,7 @@ def publish_programme_metrics() -> dict:
         ),
     )
 
-    sms = OutboundMessage.objects.filter(queued_at__gte=hour_ago).aggregate(
+    sms = OutboundMessage.objects.filter(channel="SMS", queued_at__gte=hour_ago).aggregate(
         dispatched=Count("id", filter=Q(status__in=["SENT", "DELIVERED", "FAILED"])),
         delivered=Count("id", filter=Q(status="DELIVERED")),
         failed=Count("id", filter=Q(status__in=["FAILED", "EXPIRED"])),

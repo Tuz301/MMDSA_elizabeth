@@ -24,7 +24,7 @@ from apps.accounts.models import Role, User
 from apps.alerts import engine
 from apps.alerts.models import Alert, AlertRule
 from apps.eid.models import ArtLinkage, EidAppointment, EidSample
-from apps.messaging.models import OutboundMessage
+from apps.messaging.models import OutboundMessage, ReminderSchedule
 from apps.registry.models import (
     Client, Facility, Infant, LocalGovernmentArea, MentorMother, State,
 )
@@ -352,6 +352,53 @@ class Builder:
                 ),
             )
 
+    def whatsapp(self, home: Facility) -> None:
+        """A week of morning reminders. Nothing here was ever sent."""
+        agreed = []
+        for mentor in self.rows[MentorMother]:
+            if mentor is home.mentors[1]:
+                mentor.has_smartphone = True
+                mentor.whatsapp_stopped_at = self.at(self.today - timedelta(days=9), 8)
+            elif mentor.has_smartphone and (
+                mentor is home.mentors[0] or self.rng.random() < 0.8
+            ):
+                mentor.whatsapp_agreed_at = self.at(self.today - timedelta(days=30), 10)
+                agreed.append(mentor)
+        for back in range(7, 0, -1):
+            day = self.today - timedelta(days=back)
+            if day.weekday() == 6:
+                continue
+            sent = self.at(day, 7).replace(minute=30)
+            for mentor in agreed:
+                reached = self.rng.random() < 0.93
+                fields = {
+                    "facility": mentor.facility, "recipient_kind": "MENTOR_MOTHER",
+                    "recipient_msisdn": mentor.phone_number,
+                    "recipient_reference": mentor.staff_code,
+                    "render_arguments": {
+                        "summary": f"You have {self.rng.randint(2, 6)} tasks today."
+                    },
+                }
+                self.new(
+                    OutboundMessage, channel="WHATSAPP", template_key="tasks_today",
+                    status="DELIVERED" if reached else "EXPIRED",
+                    queued_at=sent, sent_at=sent,
+                    delivered_at=sent + timedelta(seconds=4) if reached else None,
+                    **fields,
+                )
+                if not reached:
+                    later = sent + timedelta(hours=2)
+                    self.new(
+                        OutboundMessage, template_key="tasks_waiting", status="DELIVERED",
+                        queued_at=later, sent_at=later,
+                        delivered_at=later + timedelta(seconds=9), **fields,
+                    )
+        last = self.today - timedelta(days=2 if self.today.weekday() == 0 else 1)
+        for key, hour, minute in (("tasks_today", 7, 30), ("urgent_tasks", 15, 0)):
+            ReminderSchedule.objects.create(
+                key=key, last_run_at=self.at(last, hour).replace(minute=minute)
+            )
+
     def worklist(self, home: Facility) -> None:
         """Give the supervisor's own site work waiting, and recent work done."""
         # Each infant's latest test only. An infant has one linkage, and a
@@ -452,6 +499,7 @@ def load() -> dict[str, int]:
     build.worklist(home)
     build.cached_position(home)
     build.history()
+    build.whatsapp(home)
 
     for model in (
         Facility, MentorMother, Client, Infant, EidAppointment, EidSample,

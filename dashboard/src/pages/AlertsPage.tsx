@@ -1,10 +1,13 @@
 /**
  * The alert worklist.
  *
- * Acknowledge is one click: it records "a person has seen this" and stops the
- * escalation clock, so nothing may stand between the supervisor and it.
- * Resolve requires a note, because the server refuses an empty resolution —
- * an alert closed with no reason is indistinguishable from one dismissed.
+ * Acknowledge records "a person has seen this" and stops the deadline.
+ * Resolve requires a note, because the server refuses an empty resolution: an
+ * alert closed with no reason is indistinguishable from one dismissed.
+ *
+ * An alert about a positive result is different. To acknowledge the alert
+ * alone would leave the result with nobody, so for those who can act on the
+ * result the only button leads to it, and acknowledging it there closes both.
  */
 
 import { useState } from "react";
@@ -12,176 +15,170 @@ import { Link, useOutletContext } from "react-router-dom";
 
 import { useAcknowledgeAlert, useAlerts, useResolveAlert } from "../api/hooks";
 import type { Alert, Me } from "../api/types";
-import { deadlineLabel, formatDateTime } from "../lib/format";
 import {
   CodeSearch,
   ErrorBanner,
-  Modal,
+  Facts,
+  FilterChips,
+  type RowView,
+  Sheet,
   SeverityPill,
   StatusPill,
   useListState,
+  useShown,
   Worklist,
 } from "../components/ui";
+import { deadlineLabel, formatDateTime, words } from "../lib/format";
+
+const isWaiting = (alert: Alert) => ["OPEN", "ESCALATED"].includes(alert.status);
 
 /** Where the thing an alert concerns can be acted on. */
-function subjectRoute(subjectType: string): string | null {
-  if (subjectType === "eid.EidAppointment") return "/eid?tab=appointments";
-  if (subjectType === "eid.ArtLinkage") return "/eid?tab=linkages";
-  if (subjectType.startsWith("eid.") || subjectType === "registry.Infant") return "/eid";
-  if (subjectType === "visits.HomeVisit") return "/visits";
+function subjectRoute(alert: Alert): string | null {
+  const type = alert.subject_type;
+  if (type === "eid.EidSample") return `/eid?tab=samples&open=${alert.subject_id}`;
+  if (type === "eid.EidAppointment") return "/eid?tab=appointments";
+  if (type === "eid.ArtLinkage") return "/eid?tab=linkages";
+  if (type.startsWith("eid.") || type === "registry.Infant") return "/eid";
+  if (type === "visits.HomeVisit") return "/visits";
   return null;
 }
 
+export function alertRow(alert: Alert): RowView {
+  return {
+    title: alert.title,
+    sub: isWaiting(alert) ? deadlineLabel(alert.acknowledge_by) : words(alert.status),
+    tag: <SeverityPill severity={alert.severity} />,
+    urgent: alert.is_past_deadline,
+  };
+}
+
 //: The default view is everything still demanding action. ESCALATED is the
-//: most urgent state an alert can be in — it already missed its deadline
-//: once — and a default that hid it would bury exactly the wrong rows.
-const VIEWS: [string, string, Record<string, string>][] = [
-  ["actionable", "Open and escalated", { status__in: "OPEN,ESCALATED" }],
-  ["acknowledged", "Acknowledged", { status: "ACKNOWLEDGED" }],
-  ["resolved", "Resolved", { status: "RESOLVED" }],
-  ["all", "All", {}],
-];
+//: most urgent state an alert can be in, and a default that hid it would bury
+//: exactly the wrong rows.
+const VIEWS = [
+  ["actionable", "To do"],
+  ["acknowledged", "Acknowledged"],
+  ["resolved", "Resolved"],
+  ["all", "All"],
+] as const;
+const FILTERS: Record<(typeof VIEWS)[number][0], Record<string, string>> = {
+  actionable: { status__in: "OPEN,ESCALATED" },
+  acknowledged: { status: "ACKNOWLEDGED" },
+  resolved: { status: "RESOLVED" },
+  all: {},
+};
 
 export function AlertsPage() {
   const me = useOutletContext<Me>();
-  const [view, setView] = useState<string>("actionable");
-  const list = useListState(VIEWS.find(([key]) => key === view)?.[2] ?? {});
+  const [view, setView] = useShown(VIEWS);
+  const list = useListState(FILTERS[view]);
   const alerts = useAlerts(list.params);
-  const acknowledge = useAcknowledgeAlert();
-  const resolve = useResolveAlert();
-  const [resolving, setResolving] = useState<Alert | null>(null);
-  const [note, setNote] = useState("");
+  const [open, setOpen] = useState<Alert | null>(null);
 
   return (
     <>
       <h1>Alerts</h1>
-      <p className="subtitle">
-        Ordered by severity, nearest deadline first. An unanswered alert
-        escalates on its own.
-      </p>
-      <ErrorBanner error={acknowledge.error} />
-
-      <div className="toolbar">
-        <div>
-          <label htmlFor="status-filter">Show</label>
-          <select
-            id="status-filter"
-            value={view}
-            onChange={(event) => {
-              setView(event.target.value);
-              list.setPage(0);
-            }}
-          >
-            {VIEWS.map(([key, label]) => (
-              <option key={key} value={key}>{label}</option>
-            ))}
-          </select>
-        </div>
-        <CodeSearch label="Facility or staff code" onSearch={list.setSearch} />
-      </div>
-
+      <CodeSearch label="Search facility or staff code" onSearch={list.setSearch} />
+      <FilterChips
+        label="Show"
+        options={VIEWS}
+        value={view}
+        onChange={(key) => {
+          list.setPage(0);
+          setView(key);
+        }}
+      />
       <Worklist
         label="Alerts"
         query={alerts}
         list={list}
-        empty={view === "actionable" ? "No open alerts." : "Nothing in this view."}
-        isUrgent={(alert) => alert.is_past_deadline}
-        columns={[
-          { head: "Severity", cell: (alert) => <SeverityPill severity={alert.severity} /> },
-          {
-            head: "What",
-            cell: (alert) => (
-              <>
-                <strong>{alert.title}</strong>
-                {alert.detail && <div className="detail">{alert.detail}</div>}
-                {me.may_enter_clinical_data && subjectRoute(alert.subject_type) && (
-                  <Link className="detail" to={subjectRoute(alert.subject_type)!}>
-                    Open the worklist
-                  </Link>
-                )}
-              </>
-            ),
-          },
-          { head: "Assigned", code: true, cell: (alert) => alert.assigned_mentor_mother ?? "—" },
-          { head: "Raised", nowrap: true, cell: (alert) => formatDateTime(alert.raised_at) },
-          {
-            head: "Deadline",
-            nowrap: true,
-            cell: (alert) =>
-              ["OPEN", "ESCALATED"].includes(alert.status)
-                ? deadlineLabel(alert.acknowledge_by)
-                : "—",
-          },
-          {
-            head: "Status",
-            cell: (alert) => (
-              <>
-                <StatusPill value={alert.status} />
-                {alert.acknowledgement_channel === "SMS" && (
-                  <div className="detail">by SMS reply</div>
-                )}
-              </>
-            ),
-          },
-          {
-            head: "Action",
-            action: true,
-            cell: (alert) =>
-              ["OPEN", "ESCALATED"].includes(alert.status) ? (
-                <button disabled={acknowledge.isPending} onClick={() => acknowledge.mutate(alert.id)}>
-                  Acknowledge
-                </button>
-              ) : alert.status === "ACKNOWLEDGED" && me.may_enter_clinical_data ? (
-                <button
-                  className="secondary"
-                  onClick={() => {
-                    setNote("");
-                    setResolving(alert);
-                  }}
-                >
-                  Resolve
-                </button>
-              ) : (
-                "—"
-              ),
-          },
+        empty={view === "actionable" ? "No open alerts." : "Nothing here."}
+        row={alertRow}
+        onOpen={setOpen}
+      />
+      {open && <AlertSheet me={me} alert={open} onChange={setOpen} onClose={() => setOpen(null)} />}
+    </>
+  );
+}
+
+export function AlertSheet({
+  me,
+  alert,
+  onChange,
+  onClose,
+}: {
+  me: Me;
+  alert: Alert;
+  onChange: (alert: Alert) => void;
+  onClose: () => void;
+}) {
+  const acknowledge = useAcknowledgeAlert();
+  const resolve = useResolveAlert();
+  const [note, setNote] = useState("");
+  const clinical = me.may_enter_clinical_data;
+  const route = clinical ? subjectRoute(alert) : null;
+  const aboutResult = clinical && alert.alert_type === "POS_UNACK";
+
+  return (
+    <Sheet title={alert.title} onClose={onClose} keep={note.trim() !== ""}>
+      <p className="tags">
+        <SeverityPill severity={alert.severity} />
+        <StatusPill value={alert.status} />
+      </p>
+      {alert.detail && <p>{alert.detail}</p>}
+      <Facts
+        items={[
+          ["Deadline", isWaiting(alert) ? deadlineLabel(alert.acknowledge_by) : null],
+          ["Raised", formatDateTime(alert.raised_at)],
+          ["Mentor mother", alert.assigned_mentor_mother],
+          ["Acknowledged", formatDateTime(alert.acknowledged_at)],
+          ["Acknowledged by", alert.acknowledgement_channel === "SMS" ? "SMS reply" : null],
+          ["What was done", alert.resolution_note],
         ]}
       />
+      <ErrorBanner error={acknowledge.error ?? resolve.error} />
 
-      {resolving && (
-        <Modal title="Resolve alert" onClose={() => setResolving(null)}>
-          <p style={{ marginTop: 0 }}>{resolving.title}</p>
-          <ErrorBanner error={resolve.error} />
-          <div className="field">
-            <label htmlFor="resolution-note">
-              What was done? This is read at the monthly review.
-            </label>
-            <textarea
-              id="resolution-note"
-              rows={3}
-              style={{ width: "100%" }}
-              value={note}
-              onChange={(event) => setNote(event.target.value)}
-            />
-          </div>
-          <div className="actions">
-            <button className="secondary" onClick={() => setResolving(null)}>
-              Cancel
-            </button>
-            <button
-              disabled={!note.trim() || resolve.isPending}
-              onClick={() =>
-                resolve.mutate(
-                  { id: resolving.id, note: note.trim() },
-                  { onSuccess: () => setResolving(null) },
-                )
-              }
-            >
-              Resolve
-            </button>
-          </div>
-        </Modal>
+      {isWaiting(alert) && aboutResult && route ? (
+        <div className="sheet-actions">
+          <Link className="button" to={route}>Open the result</Link>
+        </div>
+      ) : isWaiting(alert) ? (
+        <div className="sheet-actions">
+          {route && <Link className="button secondary" to={route}>Open</Link>}
+          <button
+            disabled={acknowledge.isPending}
+            onClick={() => acknowledge.mutate(alert.id, { onSuccess: onChange })}
+          >
+            Acknowledge
+          </button>
+        </div>
+      ) : (
+        alert.status === "ACKNOWLEDGED" &&
+        clinical && (
+          <>
+            <div className="field">
+              <label htmlFor="resolution-note">What was done?</label>
+              <textarea
+                id="resolution-note"
+                rows={3}
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+              />
+            </div>
+            <div className="sheet-actions">
+              {route && <Link className="button secondary" to={route}>Open</Link>}
+              <button
+                disabled={!note.trim() || resolve.isPending}
+                onClick={() =>
+                  resolve.mutate({ id: alert.id, note: note.trim() }, { onSuccess: onClose })
+                }
+              >
+                Resolve
+              </button>
+            </div>
+          </>
+        )
       )}
-    </>
+    </Sheet>
   );
 }

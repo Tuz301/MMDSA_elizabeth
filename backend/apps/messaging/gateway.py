@@ -1,5 +1,5 @@
 """
-The Termii SMS gateway.
+The outbound gateway: SMS through Termii, WhatsApp through whatsapp.py.
 
 Every outbound body passes the privacy guard immediately before dispatch, after
 the template has been rendered. Checking the template alone is not enough,
@@ -23,6 +23,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from . import whatsapp
 from .guards import check_outbound_body, redact_for_log
 from .models import DeliveryReport, InboundMessage, OutboundMessage
 
@@ -30,7 +31,10 @@ logger = logging.getLogger(__name__)
 
 #: Termii status values that mean the message will never arrive. A retry on any
 #: of these wastes money and does not help.
-TERMINAL_FAILURES = {"DND Active on Phone Number", "Rejected", "Message Failed"}
+#: "failed" is WhatsApp's word.
+TERMINAL_FAILURES = {
+    "DND Active on Phone Number", "Rejected", "Message Failed", "failed",
+}
 
 
 class GatewayError(Exception):
@@ -73,9 +77,20 @@ def dispatch(message_id: str, task=None) -> dict:
     if message.status not in {OutboundMessage.Status.QUEUED}:
         return {"skipped": True, "status": message.status}
 
+    by_whatsapp = message.channel == OutboundMessage.Channel.WHATSAPP
+    if by_whatsapp and (reason := whatsapp.reason_not_to_send(message)):
+        message.status = OutboundMessage.Status.BLOCKED
+        message.last_error = reason
+        message.save(update_fields=["status", "last_error", "updated_at"])
+        return {"sent": False, "reason": reason}
+
     language = message.template.language if message.template else "en"
     try:
-        body = render_body(message.template_key, language, message.render_arguments)
+        body = (
+            whatsapp.render(message.template_key, message.render_arguments)
+            if by_whatsapp
+            else render_body(message.template_key, language, message.render_arguments)
+        )
     except GatewayError as exc:
         message.status = OutboundMessage.Status.FAILED
         message.last_error = str(exc)[:300]
@@ -84,8 +99,10 @@ def dispatch(message_id: str, task=None) -> dict:
         return {"sent": False, "reason": "render failed"}
 
     # The privacy guard. Nothing gets past this.
-    if settings.TERMII["ENFORCE_PHI_GUARD"]:
-        result = check_outbound_body(body)
+    if by_whatsapp or settings.TERMII["ENFORCE_PHI_GUARD"]:
+        result = (
+            whatsapp.check_whatsapp_body(body) if by_whatsapp else check_outbound_body(body)
+        )
         if not result.passed:
             message.status = OutboundMessage.Status.BLOCKED
             message.guard_violations = result.violations
@@ -104,7 +121,11 @@ def dispatch(message_id: str, task=None) -> dict:
     message.attempt_count += 1
 
     try:
-        response = _post_to_termii(message.recipient_msisdn, body)
+        response = (
+            whatsapp.post(message, body)
+            if by_whatsapp
+            else _post_to_termii(message.recipient_msisdn, body)
+        )
     except GatewayError as exc:
         message.last_error = str(exc)[:300]
         message.status = OutboundMessage.Status.QUEUED
@@ -122,6 +143,8 @@ def dispatch(message_id: str, task=None) -> dict:
             raise task.retry(exc=exc, countdown=delay + random.randint(0, delay // 2))
         message.status = OutboundMessage.Status.FAILED
         message.save(update_fields=["status", "updated_at"])
+        if by_whatsapp:
+            whatsapp.text_instead(message)
         return {"sent": False, "reason": str(exc)}
 
     message.status = OutboundMessage.Status.SENT
@@ -343,6 +366,8 @@ def reconcile() -> dict:
     """
     from datetime import timedelta
 
+    texted = whatsapp.text_the_unreached()
+
     applied = 0
     orphans = DeliveryReport.objects.filter(message__isnull=True)
     for report in orphans:
@@ -365,6 +390,7 @@ def reconcile() -> dict:
         "reports_applied": applied,
         "messages_expired": expired,
         "messages_requeued": requeue_stalled(),
+        "texted_instead": texted,
     }
 
 
@@ -414,12 +440,24 @@ def handle_delivery_report(
 
 
 def _apply_status(message: OutboundMessage, provider_status: str) -> None:
-    if provider_status in {"Delivered", "DELIVERED"}:
+    before, now = message.status, timezone.now()
+    if provider_status in {"Delivered", "DELIVERED", "delivered", "read"}:
         message.status = OutboundMessage.Status.DELIVERED
-        message.delivered_at = timezone.now()
+        message.delivered_at = message.delivered_at or now
+        if provider_status == "read":
+            message.read_at = message.read_at or now
     elif provider_status in TERMINAL_FAILURES:
         message.status = OutboundMessage.Status.FAILED
     message.provider_status_detail = provider_status[:200]
     message.save(
-        update_fields=["status", "delivered_at", "provider_status_detail", "updated_at"]
+        update_fields=[
+            "status", "delivered_at", "read_at", "provider_status_detail", "updated_at",
+        ]
     )
+    # Not when two hours without delivery already caused a text.
+    if (
+        provider_status == "failed"
+        and message.channel == OutboundMessage.Channel.WHATSAPP
+        and before in {OutboundMessage.Status.QUEUED, OutboundMessage.Status.SENT}
+    ):
+        whatsapp.text_instead(message)

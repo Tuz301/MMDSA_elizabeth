@@ -10,6 +10,8 @@ import { EidPage } from "./pages/EidPage";
 import { LoginPage } from "./pages/LoginPage";
 import { OverviewPage } from "./pages/OverviewPage";
 import { RegistryPage } from "./pages/RegistryPage";
+import { RemindersPage } from "./pages/RemindersPage";
+import { SettingsPage } from "./pages/SettingsPage";
 import { VisitsPage } from "./pages/VisitsPage";
 
 const queryClient = new QueryClient({
@@ -43,6 +45,8 @@ function Routed() {
           <Route path="visits" element={<VisitsPage />} />
           <Route path="registry" element={<RegistryPage />} />
           <Route path="analytics" element={<AnalyticsPage />} />
+          <Route path="reminders" element={<RemindersPage />} />
+          <Route path="settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

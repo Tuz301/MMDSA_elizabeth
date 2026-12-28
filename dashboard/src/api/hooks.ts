@@ -31,6 +31,7 @@ import type {
   MentorMother,
   MetricsSummary,
   Paginated,
+  Reminders,
   SyncBatch,
 } from "./types";
 
@@ -106,6 +107,16 @@ export function useSamples(filters: Record<string, string | undefined>) {
     queryFn: () =>
       api.get<Paginated<EidSample>>(`/api/v1/eid/samples/${query({ ...filters })}`),
     refetchInterval: WORKLIST_REFRESH_MS,
+  });
+}
+
+/** One sample. The row that was tapped shows at once, and is then refreshed. */
+export function useSample(id: string | null, known?: EidSample) {
+  return useQuery({
+    queryKey: ["samples", "one", id],
+    queryFn: () => api.get<EidSample>(`/api/v1/eid/samples/${id}/`),
+    enabled: id !== null,
+    placeholderData: known,
   });
 }
 
@@ -235,6 +246,59 @@ export function useMentorMothers() {
     queryFn: () =>
       api.get<Paginated<MentorMother>>("/api/v1/registry/mentor-mothers/?limit=200"),
     staleTime: 5 * 60_000,
+  });
+}
+
+export function useMentorMotherList(filters: Record<string, string | undefined>) {
+  return useQuery({
+    queryKey: ["mentor-mothers", filters],
+    queryFn: () =>
+      api.get<Paginated<MentorMother>>(
+        `/api/v1/registry/mentor-mothers/${query({ ...filters })}`,
+      ),
+  });
+}
+
+// -- WhatsApp reminders -----------------------------------------------------
+
+export function useReminders() {
+  return useQuery({
+    queryKey: ["reminders"],
+    queryFn: () => api.get<Reminders>("/api/v1/messaging/reminders/"),
+  });
+}
+
+/** An administrator pauses or starts one automatic reminder, for every site. */
+export function useSwitchReminder() {
+  const invalidate = useInvalidator([["reminders"]]);
+  return useMutation({
+    meta: { done: "Reminder changed for every site." },
+    mutationFn: ({ key, on }: { key: string; on: boolean }) =>
+      api.patch(`/api/v1/messaging/reminders/${key}/`, { on }),
+    onSuccess: invalidate,
+  });
+}
+
+/** A mentor mother starts or stops her own. */
+export function useSwitchMyReminders() {
+  const invalidate = useInvalidator([["me"]]);
+  return useMutation({
+    meta: { done: "Saved." },
+    mutationFn: (on: boolean) => api.patch("/api/v1/messaging/reminders/mine/", { on }),
+    onSuccess: invalidate,
+  });
+}
+
+/** A supervisor records what a mentor mother said about reminders. */
+export function useRecordAgreement() {
+  const invalidate = useInvalidator([["mentor-mothers"]]);
+  return useMutation({
+    meta: { done: "Saved." },
+    mutationFn: ({ id, agreed }: { id: string; agreed: boolean }) =>
+      api.patch<MentorMother>(`/api/v1/registry/mentor-mothers/${id}/`, {
+        whatsapp_agreed: agreed,
+      }),
+    onSuccess: invalidate,
   });
 }
 

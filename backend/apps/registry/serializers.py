@@ -55,16 +55,47 @@ class MentorMotherSerializer(IdentifierGatedSerializerMixin, serializers.ModelSe
     facility = ScopedPrimaryKeyRelatedField(queryset=Facility.objects.all())
     user = serializers.SlugRelatedField(slug_field="username", read_only=True)
     is_training_passed = serializers.BooleanField(read_only=True)
+    whatsapp = serializers.ChoiceField(choices=["ON", "OFF", "STOPPED"], read_only=True)
+    whatsapp_agreed = serializers.BooleanField(
+        write_only=True,
+        required=False,
+        help_text="True only after she said yes to reminders on WhatsApp.",
+    )
 
     class Meta:
         model = MentorMother
         fields = [
             "id", "facility", "user", "staff_code", "full_name", "phone_number",
             "status", "date_engaged", "date_exited", "has_smartphone",
+            "whatsapp", "whatsapp_agreed",
             "training_completed_at", "training_score_percent",
             "is_training_passed", "created_at", "updated_at",
         ]
         read_only_fields = ["id", "user", "is_training_passed", "created_at", "updated_at"]
+
+    def validate_whatsapp_agreed(self, value):
+        if value and self.instance is not None and self.instance.whatsapp_stopped_at:
+            raise serializers.ValidationError(
+                "She stopped these messages herself. Only she can start them again: "
+                "she sends START, or uses Settings in MMDSA."
+            )
+        return value
+
+    def create(self, validated_data):
+        agreed = validated_data.pop("whatsapp_agreed", False)
+        return self._record_agreement(super().create(validated_data), agreed or None)
+
+    def update(self, instance, validated_data):
+        agreed = validated_data.pop("whatsapp_agreed", None)
+        return self._record_agreement(super().update(instance, validated_data), agreed)
+
+    @staticmethod
+    def _record_agreement(mentor, agreed):
+        from apps.messaging.whatsapp import set_agreement
+
+        if agreed is not None:
+            set_agreement(mentor, agreed, by_herself=False, how="A supervisor recorded it.")
+        return mentor
 
 
 class ClientSerializer(IdentifierGatedSerializerMixin, serializers.ModelSerializer):

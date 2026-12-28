@@ -13,5 +13,6 @@ router.register("sync-batches", views.SyncBatchViewSet, basename="sync-batch")
 urlpatterns = [
     path("sync/push/", sync.push, name="sync-push"),
     path("sync/pull/", sync.pull, name="sync-pull"),
+    path("sync/caseload/", sync.caseload, name="sync-caseload"),
     *router.urls,
 ]
