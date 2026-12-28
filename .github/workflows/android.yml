@@ -131,8 +131,8 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - { api: 28, android: "9" }
           - { api: 34, android: "14" }
+          - { api: 28, android: "9" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

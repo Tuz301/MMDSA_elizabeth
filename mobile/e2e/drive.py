@@ -101,9 +101,12 @@ def network(on: bool) -> None:
     sh(f"svc data {word}")
     for _ in range(40):
         time.sleep(1)
-        if ("1 received" in sh("ping -c 1 -W 1 8.8.8.8")) == on or not on:
+        # A ping does not leave the emulator, so ask Android.
+        if ("VALIDATED" in sh("dumpsys connectivity | grep NetworkAgentInfo | grep -v NOT_VALIDATED")) == on:
             break
-    time.sleep(4)
+    else:
+        print("INFO the network did not turn", word)
+    time.sleep(3)
 
 
 def start() -> None:
@@ -117,7 +120,10 @@ def start() -> None:
         print("  running:", sh(f"pidof {APP}").strip() or "no", "| front:", sh("dumpsys window | grep mCurrentFocus").strip()[:200])
         crash = adb("logcat", "-b", "crash", "-d", "-v", "brief")
         if APP in crash:
-            print(crash[-6000:])
+            for line in crash.splitlines():
+                if re.search(r"signal|Abort|Cause|Exception|Error|>>>", line) or re.search(r"#[01]\d pc", line):
+                    print("  ", line[:600])
+            print(adb("logcat", "-d", "-v", "brief", "ReactNativeJS:V", "AndroidRuntime:E", "ReactNative:W", "SoLoader:W", "libc:F", "*:S")[-4000:])
             bad.append("crash")
             sys.exit(1)
         time.sleep(10)
@@ -175,6 +181,9 @@ shot("2-home")
 before = visits_on_server()
 network(False)
 record("Routine support", "I met her")
+time.sleep(20)
+for _ in range(3):
+    sh("input swipe 500 700 500 1500 250")
 ok("the phone finds its place", find("Location found", 60))
 shot("3-visit")
 tap("^Save visit$")
@@ -232,13 +241,18 @@ dead = not sh(f"pidof {APP}").strip()
 network(True)
 jobs = re.findall(rf"JOB #\S*?/(\d+): \S+ {re.escape(APP)}/", sh("dumpsys jobscheduler"))
 print("app closed:", dead, "jobs:", jobs)
+# Android waits half an hour. Move the clock instead.
+sh("settings put global auto_time 0")
+sh(f"date @{int(time.time()) + 2400}")
 for job in jobs:
-    sh(f"cmd jobscheduler run -f {APP} {job}")
+    print("  ", sh(f"cmd jobscheduler run -f {APP} {job}").strip()[:200])
 for _ in range(20):
     time.sleep(3)
     if visits_on_server() == before + 2:
         break
 background = visits_on_server() == before + 2
+sh(f"date @{int(time.time())}")
+print(adb("logcat", "-d", "-v", "brief", "-s", "WM-WorkerWrapper", "WM-GreedyScheduler", "BackgroundTaskWork", "BackgroundTaskScheduler", "ExpoBackgroundTask")[-1500:])
 print("INFO background send:", background)
 start()
 if find("Your four numbers", 40):
@@ -277,7 +291,7 @@ log = adb("logcat", "-d", "-v", "brief")
 (OUT / "logcat.txt").write_text(log)
 crashes = [l for l in log.splitlines() if "FATAL EXCEPTION" in l or ("ReactNativeJS" in l and l.startswith("E/"))]
 ok("no crash", not crashes, "\n".join(crashes[:5]))
-private = [l for l in log.splitlines() if re.search(r"CL-[A-Z]{2}-\d|Demo Client", l)]
+private = [l for l in log.splitlines() if "AccessibilityNodeInfoDumper" not in l and re.search(r"CL-[A-Z]{2}-\d|Demo Client", l)]
 ok("nothing private in the log of the phone", not private, "\n".join(private[:12]))
 shown = sh(f"dumpsys package {APP}")
 granted = set(re.findall(r"android\.permission\.(\w+)", shown))

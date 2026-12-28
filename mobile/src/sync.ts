@@ -153,3 +153,15 @@ export function sync(
   })();
   return running;
 }
+
+/**
+ * Calls back when a network comes. It starts as if there were none: if she
+ * opens the app with no network, the phone reports only the change that follows.
+ */
+export function whenItReturns(callback: () => void) {
+  let before = false;
+  return (now: boolean) => {
+    if (now && !before) callback();
+    before = now;
+  };
+}

@@ -12,6 +12,7 @@ import * as SecureStore from "expo-secure-store";
 import * as SQLite from "expo-sqlite";
 import * as TaskManager from "expo-task-manager";
 
+import { whenItReturns } from "./sync";
 import type { Position, Secrets, Store } from "./types";
 
 export const secrets: Secrets = {
@@ -140,14 +141,12 @@ export async function findPlace(): Promise<Place> {
   };
 }
 
-/** Calls back each time the phone gets a network after it had none. */
+/** Calls back each time the phone gets a network. */
 export function onConnected(callback: () => void): () => void {
-  let before = true;
-  const subscription = Network.addNetworkStateListener(({ isInternetReachable, isConnected }) => {
-    const now = Boolean(isInternetReachable ?? isConnected);
-    if (now && !before) callback();
-    before = now;
-  });
+  const heard = whenItReturns(callback);
+  const subscription = Network.addNetworkStateListener(({ isInternetReachable, isConnected }) =>
+    heard(Boolean(isInternetReachable ?? isConnected)),
+  );
   return () => subscription.remove();
 }
 

@@ -2,7 +2,7 @@
 import { beforeEach, expect, it } from "vitest";
 
 import { Offline, Refused, type Api } from "../src/api";
-import { reason, sync, unsent } from "../src/sync";
+import { reason, sync, unsent, whenItReturns } from "../src/sync";
 import type { Caseload, Visit } from "../src/types";
 import { inOrder, lagosDate, makeVisit, missing } from "../src/visits";
 import { memoryStore } from "./fakes";
@@ -200,4 +200,18 @@ it("keeps the identifier and the place of a visit she corrects, and repairs a da
 it("puts the visits that need her first", () => {
   const make = (id: string, state: Visit["state"]) => ({ ...makeVisit(form, null, id, NOW), state });
   expect(inOrder([make("s", "sent"), make("w", "waiting"), make("r", "refused")]).map((v) => v.id)).toEqual(["r", "w", "s"]);
+});
+
+describe("the network returns", () => {
+  it("is noticed when she opened the app with none", () => {
+    let calls = 0;
+    const heard = whenItReturns(() => calls++);
+    heard(true);
+    expect(calls).toBe(1);
+    heard(true);
+    expect(calls).toBe(1);
+    heard(false);
+    heard(true);
+    expect(calls).toBe(2);
+  });
 });
