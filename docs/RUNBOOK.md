@@ -42,6 +42,15 @@ list in the README is binding: TLS certificate ARN, every secret replaced,
 `TERMII_WEBHOOK_SECRET` set, ethics approvals on file. Also set an AWS
 billing alarm — cost surprises are incidents too.
 
+### The demonstration on Vercel
+
+Each push to `main` publishes the demonstration. A push to another branch builds
+nothing: `git.deploymentEnabled` in `vercel.json` stops it. A preview has no
+database settings, so it can only fail.
+
+Do not give previews the settings of the live demonstration. Each build reloads
+the made-up data, so a preview would erase the live copy.
+
 ## Roll back
 
 - **Application**: `git revert` the offending commit, push, redeploy the app
