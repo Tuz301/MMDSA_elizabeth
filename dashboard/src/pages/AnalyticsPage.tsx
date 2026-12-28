@@ -223,7 +223,7 @@ function Analysis({ data }: { data: FacilityMonths }) {
 
           <Panel
             title={`${label}, by local government area`}
-            how="Every area is the same size, so a large rural area cannot dominate. Darker means a higher adjusted rate. Tap an area to choose its sites, or a state name to choose the state. Dashed areas have no site."
+            how="Every area is the same size, so a large rural area cannot dominate. A stronger blue means a higher adjusted rate. Tap an area to choose its sites, or a state name to choose the state. Dashed areas have no site."
             technique="Equal-area hexagons placed by hand to echo the map, so positions are approximate. Rates are adjusted towards the overall rate as in the next panel."
           >
             <Cartogram sites={model.sites} prior={model.prior!} chosen={chosen} onToggle={toggle} />
@@ -531,7 +531,7 @@ function Cartogram({ sites, prior, chosen, onToggle }: Comparison & {
                     <g key={code} className="mark" transform={place} opacity={chosen.size > 0 && !some ? 0.3 : 1}
                       {...operable(text, picked, () => onToggle(area.codes))}>
                       <title>{text}</title>
-                      <polygon points={points} fill={`color-mix(in srgb, var(--accent) ${Math.round(depth * 100)}%, var(--card))`}
+                      <polygon points={points} fill={`color-mix(in srgb, var(--ramp) ${Math.round(depth * 100)}%, var(--card))`}
                         stroke={some ? "var(--ink)" : "none"} strokeWidth={3} />
                       {inTwoLines(area.name).map((part, line, parts) => (
                         <text key={line} textAnchor="middle" y={(line - parts.length) * 15 + 13} fill={depth > 0.75 ? "#fff" : "var(--ink)"} style={{ fontSize: 14 }}>

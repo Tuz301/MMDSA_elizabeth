@@ -6,16 +6,21 @@
  * supervisor sees the clinical worklists; only user administrators see the
  * accounts area. Hiding a link is convenience, not security — the server
  * enforces every permission again.
+ *
+ * A computer shows a panel at the side, which folds to symbols. A phone shows a
+ * bar under the thumb, and the rest under More.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 
 import { useMe, useMetricsSummary } from "../api/hooks";
 import type { Me } from "../api/types";
 import { AUTH_MODE, useAuth } from "../auth/AuthContext";
+import { useIdleSignOut } from "../auth/useIdleSignOut";
+import { setTheme, useTheme } from "../lib/theme";
 import { Icon, type IconName } from "./icons";
-import { ErrorBanner, SavedNotice, Sheet } from "./ui";
+import { ErrorBanner, SavedNotice, Sheet, Switch } from "./ui";
 
 export function DemoBanner() {
   return (
@@ -29,32 +34,56 @@ interface Page {
   path: string;
   name: string;
   icon: IconName;
-  clinicalOnly?: boolean;
+  /** A heading in the panel, above this page. */
+  group?: string;
+  show?: (me: Me) => boolean;
 }
 
+const clinical = (me: Me) => me.may_enter_clinical_data;
 const PAGES: Page[] = [
   { path: "/", name: "Home", icon: "home" },
   { path: "/alerts", name: "Alerts", icon: "bell" },
-  { path: "/eid", name: "Tests", icon: "drop", clinicalOnly: true },
+  { path: "/eid", name: "Tests", icon: "drop", show: clinical },
   { path: "/visits", name: "Visits", icon: "pin" },
-  { path: "/registry", name: "Registry", icon: "people", clinicalOnly: true },
+  { path: "/registry", name: "Registry", icon: "people", group: "Programme", show: clinical },
   { path: "/analytics", name: "Analytics", icon: "chart" },
+  { path: "/reminders", name: "Reminders", icon: "chat", show: (me) => me.role !== "MENTOR_MOTHER" },
 ];
 /** A phone shows this many pages in the bar and the rest under More. */
 const ON_PHONE = 4;
+const FOLDED = "mmdsa.panel";
 
 export function Layout() {
   const { data: me, error, isLoading, refetch } = useMe();
   const { signOut } = useAuth();
+  // The demonstration holds nobody's records, and people show it on a projector.
+  useIdleSignOut(AUTH_MODE !== "demo");
 
   const { pathname } = useLocation();
   const main = useRef<HTMLElement>(null);
   const arrived = useRef(pathname);
   const [more, setMore] = useState(false);
+  const [folded, setFolded] = useState(() => {
+    try {
+      return localStorage.getItem(FOLDED) === "folded";
+    } catch {
+      return false;
+    }
+  });
+
+  function fold() {
+    setFolded(!folded);
+    try {
+      localStorage.setItem(FOLDED, folded ? "open" : "folded");
+    } catch {
+      // Storage can be blocked. The panel still folds for now.
+    }
+  }
 
   // A new page: name it in the browser tab, and start reading at its top.
   useEffect(() => {
-    const name = PAGES.find(({ path }) => path === pathname)?.name;
+    const name =
+      pathname === "/settings" ? "Settings" : PAGES.find(({ path }) => path === pathname)?.name;
     document.title = name ? `${name} · MMDSA` : "MMDSA Supervision";
     if (arrived.current === pathname) return;
     arrived.current = pathname;
@@ -78,22 +107,36 @@ export function Layout() {
     );
   }
 
-  const pages = PAGES.filter((page) => me.may_enter_clinical_data || !page.clinicalOnly);
+  const pages = PAGES.filter(({ show }) => !show || show(me));
   const extra = pages.slice(ON_PHONE);
+  const underMore = [...extra.map(({ path }) => path), "/settings"].includes(pathname);
 
   return (
     <>
       <a className="skip" href="#main">Skip to the page</a>
       {AUTH_MODE === "demo" && <DemoBanner />}
       <div className="shell">
-        <aside className="sidebar">
-          <div className="brand">MMDSA</div>
+        <aside className={`sidebar ${folded ? "folded" : ""}`}>
+          <div className="brand">
+            <span>MMDSA</span>
+            <button
+              aria-label={folded ? "Open the panel" : "Fold the panel"}
+              title={folded ? "Open the panel" : "Fold the panel"}
+              aria-expanded={!folded}
+              onClick={fold}
+            >
+              <Icon name="panel" />
+            </button>
+          </div>
           <nav aria-label="Pages">
             {pages.map((page, i) => (
-              <PageLink key={page.path} page={page} className={i < ON_PHONE ? "" : "extra"} />
+              <Fragment key={page.path}>
+                {page.group && <h2>{page.group}</h2>}
+                <PageLink page={page} className={i < ON_PHONE ? "" : "extra"} />
+              </Fragment>
             ))}
             <button
-              className={`more ${extra.some(({ path }) => path === pathname) ? "active" : ""}`}
+              className={`more ${underMore ? "active" : ""}`}
               aria-haspopup="dialog"
               onClick={() => setMore(true)}
             >
@@ -126,9 +169,9 @@ function PageLink({ page, className = "" }: { page: Page; className?: string }) 
   const waiting = useMetricsSummary().data?.eid_cascade.unacknowledged_positives_now ?? 0;
   const badge = page.path === "/eid" && waiting > 0;
   return (
-    <NavLink to={page.path} end={page.path === "/"} className={className}>
+    <NavLink to={page.path} end={page.path === "/"} className={className} title={page.name}>
       <Icon name={page.icon} />
-      {page.name}
+      <span className="name">{page.name}</span>
       {badge && (
         <b>
           {waiting}
@@ -139,14 +182,31 @@ function PageLink({ page, className = "" }: { page: Page; className?: string }) 
   );
 }
 
+export function scopeName(me: Me) {
+  return me.facility?.name ?? me.lga?.name ?? me.state?.name ?? "All sites";
+}
+export const LEAVE = AUTH_MODE === "demo" ? "Switch role" : "Sign out";
+
+/** Settings, theme and sign-out, together at the end of the panel. */
 function Account({ me, onLeave }: { me: Me; onLeave: () => void }) {
-  const scope = me.facility?.name ?? me.lga?.name ?? me.state?.name ?? "All sites";
+  const { dark } = useTheme();
   return (
     <div className="account">
-      <strong>{me.role_display}</strong>
-      <span>{scope}</span>
-      <button className="secondary" onClick={onLeave}>
-        {AUTH_MODE === "demo" ? "Switch role" : "Sign out"}
+      <div className="switch-row">
+        <span>Dark mode</span>
+        <Switch label="Dark mode" on={dark} onChange={(on) => setTheme(on ? "dark" : "light")} />
+      </div>
+      <NavLink to="/settings" className="who" title="Settings">
+        <i><Icon name="person" /></i>
+        <div>
+          <strong>Settings</strong>
+          <span>{me.role_display}</span>
+        </div>
+        <Icon name="next" />
+      </NavLink>
+      <button className="secondary" title={LEAVE} onClick={onLeave}>
+        <Icon name="leave" />
+        <span className="name">{LEAVE}</span>
       </button>
     </div>
   );

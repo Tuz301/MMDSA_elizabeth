@@ -53,6 +53,8 @@ interface AuthState {
     newPassword?: string,
   ) => Promise<SignInOutcome>;
   signOut: () => void;
+  /** Sign out, and say why on the sign-in page. */
+  endSession: (why: string) => void;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -96,6 +98,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(() => store(null), [store]);
 
+  const endSession = useCallback(
+    (why: string) => {
+      store(null);
+      setAuthNotice(why);
+    },
+    [store],
+  );
+
   configureClient({
     tokenProvider: () =>
       tokenRef.current === SESSION_SENTINEL ? null : tokenRef.current,
@@ -128,8 +138,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return outcome;
       },
       signOut,
+      endSession,
     }),
-    [token, authNotice, store, signOut],
+    [token, authNotice, store, signOut, endSession],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

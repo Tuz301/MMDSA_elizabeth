@@ -1,7 +1,7 @@
 """
-The Termii callback endpoint.
+The callback endpoints of Termii and WhatsApp.
 
-This is the only unauthenticated, internet-facing write path in the system,
+These are the only unauthenticated, internet-facing write paths in the system,
 and a forged inbound reply can acknowledge an alert — silencing the
 escalation chain for an HIV-positive infant. Three rules follow from that.
 
@@ -32,6 +32,7 @@ import json
 import logging
 
 from django.conf import settings
+from django.http import HttpResponse
 from drf_spectacular.utils import extend_schema
 from rest_framework.decorators import (
     api_view,
@@ -46,6 +47,7 @@ from rest_framework.throttling import SimpleRateThrottle
 from apps.audit.models import AuditAction, DataClassification
 from apps.audit.services import record as audit_record
 
+from . import whatsapp
 from .gateway import handle_delivery_report, handle_inbound
 from .models import InboundMessage
 
@@ -171,3 +173,77 @@ def termii_webhook(request):
 
     logger.info("A Termii callback of type %r was ignored.", event_type[:40])
     return Response(_IGNORED)
+
+
+@extend_schema(exclude=True)
+@api_view(["GET", "POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+@throttle_classes([TermiiWebhookThrottle])
+def whatsapp_webhook(request):
+    """
+    /api/v1/messaging/webhooks/whatsapp/
+
+    Meta sends one GET when the address is registered, and expects its challenge
+    back. After that each POST carries messages, delivery statuses or both, and
+    a SHA-256 signature made with the application secret.
+    """
+    cfg = settings.WHATSAPP
+    if not whatsapp.is_connected():
+        return Response({"detail": "Not configured."}, status=403)
+
+    if request.method == "GET":
+        supplied = request.GET.get("hub.verify_token", "")
+        if request.GET.get("hub.mode") != "subscribe" or not hmac.compare_digest(
+            supplied.encode(), cfg["VERIFY_TOKEN"].encode()
+        ):
+            return Response({"detail": "Refused."}, status=403)
+        # Plain text: a browser must not run what a caller put in the address.
+        return HttpResponse(request.GET.get("hub.challenge", ""), content_type="text/plain")
+
+    if len(request.body) > MAX_BODY_BYTES:
+        return Response(_IGNORED)
+    supplied = request.headers.get("X-Hub-Signature-256", "").strip().lower()
+    expected = "sha256=" + hmac.new(
+        cfg["APP_SECRET"].encode(), request.body, hashlib.sha256
+    ).hexdigest()
+    if not hmac.compare_digest(supplied.encode(), expected.encode()):
+        return Response({"detail": "Invalid signature."}, status=401)
+
+    statuses, messages = [], []
+    try:
+        for entry in json.loads(request.body)["entry"]:
+            for change in entry["changes"]:
+                value = change["value"]
+                # One application can serve several numbers. Only ours concerns us.
+                if (
+                    change["field"] != "messages"
+                    or value["metadata"]["phone_number_id"] != cfg["PHONE_NUMBER_ID"]
+                ):
+                    continue
+                statuses += [dict(status) for status in value.get("statuses", [])]
+                contact = (value.get("contacts") or [{}])[0]
+                messages += [
+                    {
+                        "number": str(message.get("from") or ""),
+                        "user_id": str(contact.get("user_id") or ""),
+                        "text": str((message.get("text") or {}).get("body") or ""),
+                        "provider_id": str(message.get("id") or "")[:80],
+                    }
+                    for message in value.get("messages", [])
+                ]
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        # The kind of error and the size. Never the content, which holds a number.
+        logger.warning(
+            "A signed WhatsApp callback could not be read. error=%s length=%d",
+            type(exc).__name__, len(request.body),
+        )
+        return Response(_IGNORED)
+
+    # Outside the try: a fault of our own must not pass as a bad callback. Meta
+    # sends the same callback again after a 500.
+    for status in statuses:
+        whatsapp.handle_status(status)
+    for message in messages:
+        whatsapp.handle_message(**message)
+    return Response(_ACCEPTED)

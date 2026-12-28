@@ -119,6 +119,14 @@ DEFAULT_TEMPLATES = [
         "reply_keywords": ["DONE", "NO"],
     },
     {
+        # Sent when WhatsApp did not deliver the reminder. See whatsapp.py.
+        "key": "tasks_waiting",
+        "language": "en",
+        "body": "{tasks} in MMDSA today. Please open MMDSA to see the details.",
+        "expects_reply": False,
+        "reply_keywords": [],
+    },
+    {
         "key": "sync_reminder",
         "language": "en",
         "body": (

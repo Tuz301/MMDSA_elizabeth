@@ -232,6 +232,22 @@ TERMII = {
 }
 
 # ---------------------------------------------------------------------------
+# WhatsApp (Meta Cloud API)
+# ---------------------------------------------------------------------------
+# Optional. Until all four values are set, no reminder is queued and the webhook
+# refuses every call. The rest of the application does not need it.
+WHATSAPP = {
+    "TOKEN": os.environ.get("WHATSAPP_TOKEN", ""),
+    "PHONE_NUMBER_ID": os.environ.get("WHATSAPP_PHONE_NUMBER_ID", ""),
+    # Signs each call from Meta.
+    "APP_SECRET": os.environ.get("WHATSAPP_APP_SECRET", ""),
+    # A value of our own. Meta repeats it once, when the webhook is registered.
+    "VERIFY_TOKEN": os.environ.get("WHATSAPP_VERIFY_TOKEN", ""),
+    "API_VERSION": os.environ.get("WHATSAPP_API_VERSION", "v26.0"),
+    "TIMEOUT_SECONDS": 15,
+}
+
+# ---------------------------------------------------------------------------
 # Programme rules
 # ---------------------------------------------------------------------------
 PROGRAMME = {

@@ -157,3 +157,16 @@ def test_the_nightly_reload_works_on_later_dates(days_ahead, monkeypatch):
     assert summary["eid_cascade"]["unacknowledged_positives_now"] == 3
     assert summary["eid_cascade"]["relay_delay_median_hours_positive"] is not None
     assert summary["art_linkage"]["cohort_size"] > 0
+
+
+def test_the_demonstration_shows_reminders_and_sends_none(monkeypatch):
+    from apps.messaging import whatsapp
+    from apps.messaging.models import OutboundMessage
+
+    monkeypatch.setattr(whatsapp.urllib.request, "urlopen", lambda *a, **k: 1 / 0)
+    before = OutboundMessage.objects.count()
+    assert whatsapp.run_reminder("tasks_today")["queued"] == 0
+    assert OutboundMessage.objects.count() == before
+    page = enter_as("FACILITY_SUPERVISOR").get("/api/v1/messaging/reminders/").json()
+    assert page["connected"] is False
+    assert page["sent"] > 0

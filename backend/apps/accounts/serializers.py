@@ -46,6 +46,8 @@ class MeSerializer(serializers.ModelSerializer):
     may_read_identifiers = serializers.BooleanField(read_only=True)
     may_administer_users = serializers.BooleanField(read_only=True)
     mentor_mother_staff_code = serializers.SerializerMethodField()
+    whatsapp = serializers.SerializerMethodField()
+    phone_ending = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -54,13 +56,23 @@ class MeSerializer(serializers.ModelSerializer):
             "facility", "lga", "state",
             "may_enter_clinical_data", "may_read_identifiers",
             "may_administer_users", "mentor_mother_staff_code",
-            "must_change_password", "last_active_at",
+            "must_change_password", "last_active_at", "whatsapp", "phone_ending",
         ]
         read_only_fields = fields
 
     def get_mentor_mother_staff_code(self, obj) -> str | None:
         profile = getattr(obj, "mentor_mother_profile", None)
         return profile.staff_code if profile else None
+
+    def get_whatsapp(self, obj) -> str | None:
+        """Her own reminders. Null for everybody else."""
+        profile = getattr(obj, "mentor_mother_profile", None)
+        return profile.whatsapp if profile else None
+
+    def get_phone_ending(self, obj) -> str:
+        """Enough for a person to know her own number, and useless to a passer-by."""
+        profile = getattr(obj, "mentor_mother_profile", None)
+        return (profile.phone_number if profile else obj.phone_number)[-4:]
 
 
 class UserSerializer(serializers.ModelSerializer):

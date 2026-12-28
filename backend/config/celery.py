@@ -45,6 +45,17 @@ app.conf.beat_schedule = {
         "task": "apps.audit.tasks.apply_retention_policy",
         "schedule": crontab(minute=0, hour=3, day_of_month=1),
     },
+    # The time of each is in apps/messaging/whatsapp.py. Not on a Sunday.
+    "whatsapp-tasks-today": {
+        "task": "apps.messaging.tasks.send_reminder",
+        "schedule": crontab(minute=30, hour=7, day_of_week="mon-sat"),
+        "args": ["tasks_today"],
+    },
+    "whatsapp-urgent-tasks": {
+        "task": "apps.messaging.tasks.send_reminder",
+        "schedule": crontab(minute=0, hour=15, day_of_week="mon-sat"),
+        "args": ["urgent_tasks"],
+    },
     "reconcile-sms-delivery": {
         "task": "apps.messaging.tasks.reconcile_delivery_reports",
         "schedule": crontab(minute="*/30"),

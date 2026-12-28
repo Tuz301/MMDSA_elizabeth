@@ -490,6 +490,32 @@ export function Modal(props: { title: ReactNode; onClose: () => void; children: 
   return <Sheet keep {...props} />;
 }
 
+/** On or off, at once. The label is the words beside it. */
+export function Switch({
+  label,
+  on,
+  onChange,
+  disabled,
+}: {
+  label: string;
+  on: boolean;
+  onChange: (on: boolean) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      className="switch"
+      aria-checked={on}
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={() => onChange(!on)}
+    />
+  );
+}
+
 /** Labelled facts. A fact with nothing to say is left out. */
 export function Facts({ items }: { items: [label: string, value: ReactNode][] }) {
   return (

@@ -13,6 +13,7 @@ import { AUTH_MODE, useAuth } from "../auth/AuthContext";
 import { DemoBanner } from "../components/Layout";
 import { Icon } from "../components/icons";
 import { ErrorBanner } from "../components/ui";
+import { setTheme, useTheme } from "../lib/theme";
 
 const DEMO_ROLES: [Role, string, string][] = [
   ["FACILITY_SUPERVISOR", "Facility supervisor", "One facility. Start here."],
@@ -64,7 +65,20 @@ function DemoEntry() {
 }
 
 export function LoginPage() {
-  return AUTH_MODE === "demo" ? <DemoEntry /> : <AccountEntry />;
+  const { dark } = useTheme();
+  return (
+    <>
+      {AUTH_MODE === "demo" ? <DemoEntry /> : <AccountEntry />}
+      <button
+        className="theme-button"
+        aria-label={dark ? "Use light mode" : "Use dark mode"}
+        title={dark ? "Use light mode" : "Use dark mode"}
+        onClick={() => setTheme(dark ? "light" : "dark")}
+      >
+        <Icon name={dark ? "sun" : "moon"} />
+      </button>
+    </>
+  );
 }
 
 function AccountEntry() {

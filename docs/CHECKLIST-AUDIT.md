@@ -113,7 +113,7 @@ Nothing below is deployed. Each item stops the pilot by itself.
 | 7.3 SOLID | Met | By reading. No fault found. |
 | 7.4 YAGNI | Met | No speculative service found. |
 | 7.5 Dependency injection | Met | Settings supply each outside service, and the tests replace them. |
-| 7.6 Testing | Partly | 171 server tests and 27 dashboard tests. No automatic end-to-end test runs in CI. |
+| 7.6 Testing | Partly | 222 server tests and 30 dashboard tests. No automatic end-to-end test runs in CI. |
 | 7.7 Version control | Partly | Clear commits. But work went straight to main with no review by a second person. |
 
 ### 8. Network

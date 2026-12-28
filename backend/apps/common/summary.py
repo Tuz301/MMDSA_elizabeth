@@ -77,7 +77,7 @@ def metrics_summary(request):
     linkages = scope_queryset(ArtLinkage.objects.all(), user)
     alerts = scope_queryset(Alert.objects.all(), user)
     visits = scope_queryset(HomeVisit.objects.all(), user)
-    messages = scope_queryset(OutboundMessage.objects.all(), user)
+    messages = scope_queryset(OutboundMessage.objects.filter(channel="SMS"), user)
 
     # -- The relay delay: the interval the intervention targets -------------
     unacknowledged_positives = samples.filter(

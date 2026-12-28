@@ -79,8 +79,15 @@ class MessageTemplate(BaseModel):
             raise ValidationError({"body": result.violations})
 
 
+class Channel(models.TextChoices):
+    SMS = "SMS", "SMS"
+    WHATSAPP = "WHATSAPP", "WhatsApp"
+
+
 class OutboundMessage(BaseModel):
-    """One SMS sent through the gateway."""
+    """One message sent by SMS or WhatsApp."""
+
+    Channel = Channel
 
     class Status(models.TextChoices):
         QUEUED = "QUEUED", "Queued"
@@ -114,6 +121,9 @@ class OutboundMessage(BaseModel):
         "registry.Facility", on_delete=models.PROTECT, related_name="messages"
     )
 
+    channel = models.CharField(
+        max_length=8, choices=Channel.choices, default=Channel.SMS
+    )
     recipient_kind = models.CharField(max_length=16, choices=Recipient.choices)
     recipient_msisdn = EncryptedCharField(max_length=20)
     recipient_reference = models.CharField(
@@ -147,6 +157,11 @@ class OutboundMessage(BaseModel):
     queued_at = models.DateTimeField(default=timezone.now)
     sent_at = models.DateTimeField(null=True, blank=True)
     delivered_at = models.DateTimeField(null=True, blank=True)
+    read_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="WhatsApp only. Empty also when she keeps read receipts off.",
+    )
     attempt_count = models.PositiveSmallIntegerField(default=0)
     last_error = models.CharField(max_length=300, blank=True)
 
@@ -194,6 +209,9 @@ class InboundMessage(BaseModel):
         UNPARSED = "UNPARSED", "The reply could not be interpreted"
         IGNORED = "IGNORED", "Not a programme reply"
 
+    channel = models.CharField(
+        max_length=8, choices=Channel.choices, default=Channel.SMS
+    )
     received_at = models.DateTimeField(default=timezone.now, db_index=True)
     sender_msisdn = EncryptedCharField(max_length=20)
     raw_body = models.CharField(
@@ -248,6 +266,27 @@ class InboundMessage(BaseModel):
 
     def __str__(self) -> str:
         return f"{self.parsed_keyword or 'unparsed'} at {self.received_at:%Y-%m-%d %H:%M}"
+
+
+class ReminderSchedule(BaseModel):
+    """
+    One automatic reminder: whether it may run, and when it last did.
+
+    The times and the texts are in whatsapp.py. An administrator can stop a
+    reminder here without a code release. The last run is on the Reminders page,
+    so that a schedule that has died is seen.
+    """
+
+    key = models.CharField(max_length=40, unique=True)
+    is_active = models.BooleanField(default=True)
+    last_run_at = models.DateTimeField(null=True, blank=True)
+    last_queued = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["key"]
+
+    def __str__(self) -> str:
+        return self.key
 
 
 class DeliveryReport(BaseModel):

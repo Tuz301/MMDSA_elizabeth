@@ -173,6 +173,16 @@ class MentorMother(BaseModel):
             "engine sends her a structured message and parses her reply."
         ),
     )
+    # Reminders on WhatsApp. Agreement to work in the programme is not agreement
+    # to these messages. See apps/messaging/whatsapp.py.
+    whatsapp_agreed_at = models.DateTimeField(null=True, blank=True)
+    whatsapp_stopped_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="She stopped the messages herself. Only she can start them again.",
+    )
+    whatsapp_user_id = EncryptedCharField(max_length=80, blank=True, default="")
+
     training_completed_at = models.DateField(null=True, blank=True)
     training_score_percent = models.PositiveSmallIntegerField(null=True, blank=True)
 
@@ -181,6 +191,13 @@ class MentorMother(BaseModel):
 
     def __str__(self) -> str:
         return self.staff_code
+
+    @property
+    def whatsapp(self) -> str:
+        """ON, STOPPED by herself, or OFF."""
+        if self.whatsapp_stopped_at:
+            return "STOPPED"
+        return "ON" if self.whatsapp_agreed_at else "OFF"
 
     @property
     def is_training_passed(self) -> bool:

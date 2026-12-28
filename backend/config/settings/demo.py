@@ -29,6 +29,7 @@ SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 # No message can leave this environment: there is no gateway key and no broker.
 TERMII["API_KEY"] = ""  # noqa: F405
+WHATSAPP["TOKEN"] = ""  # noqa: F405
 CELERY_TASK_ALWAYS_EAGER = True
 
 if os.environ.get("USE_SQLITE") == "1":

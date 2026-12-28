@@ -38,6 +38,29 @@ export interface Me {
   mentor_mother_staff_code: string | null;
   must_change_password: boolean;
   last_active_at: string | null;
+  /** Her own reminders. Null for everybody but a mentor mother. */
+  whatsapp: WhatsApp | null;
+  /** The last four digits, or nothing. */
+  phone_ending: string;
+}
+
+/** STOPPED: she stopped them herself, and only she can start them again. */
+export type WhatsApp = "ON" | "OFF" | "STOPPED";
+
+export interface Reminders {
+  connected: boolean;
+  may_switch: boolean;
+  reminders: {
+    key: string;
+    name: string;
+    time: string;
+    text: string;
+    on: boolean;
+    last_run_at: string | null;
+  }[];
+  sent: number;
+  delivered: number;
+  texted_instead: number;
 }
 
 export interface Paginated<T> {
@@ -114,6 +137,7 @@ export interface MentorMother {
   staff_code: string;
   status: "ACTIVE" | "ON_LEAVE" | "EXITED";
   has_smartphone: boolean;
+  whatsapp: WhatsApp;
   is_training_passed: boolean;
   /** Identifier fields: absent for roles without identifier read. */
   full_name?: string;

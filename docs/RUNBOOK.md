@@ -68,6 +68,55 @@ acknowledged.
   exists. Create one with `provision_user`.
 - The sender name is MMDSA. Termii must approve it before any text arrives.
 
+## The WhatsApp reminders
+
+The scheduler sends each mentor mother a count of her open tasks. It never sends
+what the tasks are.
+
+| Time (Lagos), Monday to Saturday | Name | Who gets it |
+|---|---|---|
+| 07:30 | `tasks_today` | Each mentor mother who agreed and has an open alert |
+| 15:00 | `urgent_tasks` | The same, but only if an open alert is critical |
+
+- She gets nothing before she agrees. A supervisor records the agreement on the
+  Reminders page, or she turns it on in Settings.
+- STOP ends the messages. After that, only she can start them again.
+- If WhatsApp does not deliver a reminder in two hours, she gets a text.
+- The bot answers TASKS, STOP and START. It answers all other messages with
+  instructions, and does not store them. It cannot close a task.
+- The bot does not answer an unknown number.
+- A state programme manager or a system administrator can pause a reminder on the
+  Reminders page. The audit log records it.
+
+### Connect WhatsApp
+
+Until all four values are set, no reminder is sent.
+
+1. Make a WhatsApp Business account at Meta with a new telephone number. A number
+   that a person uses in the WhatsApp app does not work.
+2. Set the display name to MMDSA. Do not put APIN, HIV, mother or clinic in the
+   name, the picture or the description. She sees them above each message.
+3. Submit the two templates below. Use the category "utility", the language
+   "English" (`en`) and the parameter format "named".
+4. Set `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET` and
+   `WHATSAPP_VERIFY_TOKEN`. Use a permanent token. A test token stops after some
+   hours. You choose the verify token.
+5. Register `/api/v1/messaging/webhooks/whatsapp/` as the webhook. Subscribe to
+   `messages`.
+6. Turn on one test handset. Then run
+   `whatsapp.run_reminder("tasks_today")` from a shell and send STOP.
+
+`mmdsa_tasks_today`:
+
+> Good morning. {{tasks}} in MMDSA today. Please open MMDSA to see the details. Reply TASKS at any time to get the count, or STOP to stop these messages.
+
+`mmdsa_urgent_tasks`:
+
+> Good afternoon. {{tasks}} still urgent in MMDSA. Please open MMDSA now. Reply STOP to stop these messages.
+
+Do not change a text in the code alone. Meta sends the text that it approved. A
+new text needs a new template.
+
 ## When an alarm fires
 
 **`EidResultsUnacknowledged48h` (the one that matters most).** A positive
