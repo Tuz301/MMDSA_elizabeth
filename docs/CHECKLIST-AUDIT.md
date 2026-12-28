@@ -3,7 +3,8 @@
 Review of the branch `web-app-demo` against "The 2026 Complete Systems
 Checklist" on 23 December 2026. It replaces the audit of 22 September, which
 recorded 37 items as met. Several of those were not. Each verdict here comes from
-running the code or reading the exact lines, not from an earlier document.
+running the code or reading the exact lines, not from an earlier document. The
+fixes went into `main` on 28 December 2026.
 
 | Verdict | Items |
 |---|---|
@@ -13,7 +14,7 @@ running the code or reading the exact lines, not from an earlier document.
 | Not applicable, with a reason | 6 |
 | Total | 56 |
 
-"Fixed" means that this review found the fault, corrected it on the branch and
+"Fixed" means that this review found the fault, corrected it and
 added a test (`backend/tests/test_checklist.py`,
 `backend/tests/test_state_text.py`, `dashboard/src/test/worklist.test.tsx`).
 
@@ -100,7 +101,7 @@ Nothing below is deployed. Each item stops the pilot by itself.
 | 6.1 Feature flags | Met | Alert rules can be switched off and changed without a release. |
 | 6.2 CI/CD | Met | GitHub runs all checks on each push. Release to the pilot is manual by decision. |
 | 6.3 Rollback | Partly | The procedure is written. Nobody has tried it. |
-| 6.4 Environment parity | Met | On the branch only. The checks on main still use SQLite, which hid a crash that PostgreSQL shows. |
+| 6.4 Environment parity | Met | The checks run on PostgreSQL. They used SQLite before, which hid a crash that PostgreSQL shows. |
 | 6.5 12-factor | Met | Configuration comes from the environment. |
 
 ### 7. Code quality
@@ -112,7 +113,7 @@ Nothing below is deployed. Each item stops the pilot by itself.
 | 7.3 SOLID | Met | By reading. No fault found. |
 | 7.4 YAGNI | Met | No speculative service found. |
 | 7.5 Dependency injection | Met | Settings supply each outside service, and the tests replace them. |
-| 7.6 Testing | Partly | 171 server tests and 26 dashboard tests. No automatic end-to-end test runs in CI. |
+| 7.6 Testing | Partly | 171 server tests and 27 dashboard tests. No automatic end-to-end test runs in CI. |
 | 7.7 Version control | Partly | Clear commits. But work went straight to main with no review by a second person. |
 
 ### 8. Network
