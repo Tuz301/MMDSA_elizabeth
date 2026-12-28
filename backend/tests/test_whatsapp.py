@@ -7,6 +7,7 @@ import hmac
 import io
 import json
 import urllib.error
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -18,9 +19,11 @@ from rest_framework.test import APIClient
 from apps.accounts.models import Role, User
 from apps.alerts.models import Alert, AlertRule
 from apps.audit.models import AuditLog
+from apps.eid.models import ArtLinkage, EidAppointment, EidSample
 from apps.messaging import gateway, whatsapp
+from apps.messaging.guidance import day, tasks_for
 from apps.messaging.models import InboundMessage, OutboundMessage, ReminderSchedule
-from apps.registry.models import MentorMother
+from apps.registry.models import Client, Infant, MentorMother
 
 pytestmark = pytest.mark.django_db
 URL = "/api/v1/messaging/webhooks/whatsapp/"
@@ -68,18 +71,49 @@ def agreed(mentor_mother):
 
 @pytest.fixture
 def task(meta, facility):
-    """Give a mentor mother an open task."""
-    numbers = iter(range(1000))
+    """Give a mentor mother an open task about a child of her own."""
 
-    def make(mentor, *, severity="HIGH", status="OPEN"):
-        n = next(numbers)
-        return Alert.objects.create(
-            rule=AlertRule.objects.first(), alert_type="EID_DUE", severity=severity,
-            status=status, facility=facility, assigned_mentor_mother=mentor,
-            subject_type="x", subject_id=mentor.pk, deduplication_key=f"t{n}", title="t",
+    def make(mentor, *, kind="EID_DUE", status="OPEN", days=2, **subject):
+        n = Client.objects.count() + 1
+        mother = Client.objects.create(
+            facility=facility, mentor_mother=mentor, client_code=f"CL-W-{n}",
+            full_name="Amina Bello",
         )
+        infant = Infant.objects.create(
+            mother=mother, facility=facility, sex="F",
+            date_of_birth=timezone.localdate() - timedelta(days=60),
+        )
+        row = appointment = EidAppointment.objects.create(
+            infant=infant, milestone="WEEK_6",
+            due_date=timezone.localdate() + timedelta(days=days),
+            **(subject if kind.startswith("EID") else {}),
+        )
+        if kind in {"POS_UNACK", "LINK_OVERDUE"}:
+            row = EidSample.objects.create(
+                appointment=appointment, sample_identifier=f"S-{n}", result="POSITIVE",
+                collected_on=timezone.localdate(), **(subject if kind == "POS_UNACK" else {}),
+            )
+        if kind == "LINK_OVERDUE":
+            row = ArtLinkage.objects.create(infant=infant, triggering_sample=row, **subject)
+        alert = alert_about(row, kind, mentor, status=status)
+        alert.infant = infant
+        return alert
 
     return make
+
+
+def alert_about(row, kind, mentor, status="OPEN"):
+    rule = AlertRule.objects.get(alert_type=kind)
+    return Alert.objects.create(
+        rule=rule, alert_type=kind, severity=rule.severity, status=status,
+        facility=mentor.facility, assigned_mentor_mother=mentor,
+        subject_type=row._meta.label, subject_id=row.pk, title="t",
+        deduplication_key=f"{kind}:{row.pk}",
+    )
+
+
+def lines(mentor):
+    return [t.text for t in tasks_for([mentor])[mentor.pk]]
 
 
 @pytest.fixture
@@ -121,46 +155,178 @@ def says(text, number="2348010000000", id="in1", **more):
 # -- What leaves -----------------------------------------------------------------
 
 
-def test_a_reminder_names_the_approved_template_and_carries_only_a_count(
-    meta, agreed, task, run
-):
-    task(agreed)
-    task(agreed, status="ESCALATED")
+def test_a_reminder_says_which_child_what_to_do_and_by_when(meta, agreed, task, run):
+    late = task(agreed, kind="EID_MISSED", days=-5)
+    urgent = task(agreed, kind="LINK_OVERDUE", status="ESCALATED")
     task(agreed, status="RESOLVED")
+    missed_on = day(timezone.localdate() - timedelta(days=5))
     assert run() == {"queued": 1}
+    values = {
+        "summary": "You have 2 tasks today.",
+        "first": (
+            f"{urgent.infant.baby_code}: URGENT. Visit the family today. Ask what stops "
+            f"them from coming, and tell your supervisor."
+        ),
+        "second": (
+            f"{late.infant.baby_code}: did not come on {missed_on}. Visit the family and "
+            f"agree a new day."
+        ),
+    }
     assert meta.payloads == [{
         "messaging_product": "whatsapp", "recipient_type": "individual", "to": PHONE,
         "type": "template",
         "template": {
-            "name": "mmdsa_tasks_today", "language": {"code": "en"},
+            "name": "mmdsa_tasks_2", "language": {"code": "en"},
             "components": [{"type": "body", "parameters": [
-                {"type": "text", "parameter_name": "tasks", "text": "You have 2 tasks"},
+                {"type": "text", "parameter_name": name, "text": text}
+                for name, text in values.items()
             ]}],
         },
     }]
     assert OutboundMessage.objects.get().status == "SENT"
 
 
+def test_a_long_list_names_three_and_the_bot_gives_the_rest(meta, agreed, task, run, call):
+    for _ in range(17):
+        task(agreed)
+    run()
+    sent = meta.payloads[0]["template"]
+    assert sent["name"] == "mmdsa_tasks_3"
+    assert sent["components"][0]["parameters"][0]["text"] == (
+        "You have 17 tasks today. Start with these."
+    )
+    call(**says("TASKS"))
+    body = meta.payloads[1]["text"]["body"]
+    assert body.count("the appointment is on") == 15
+    assert "2 more are in MMDSA." in body
+
+
+def test_no_value_breaks_the_rules_of_meta(meta, agreed, task, run):
+    """No line break in a value, no variable at either end, and at most 1,024 characters."""
+    for kind in ("POS_UNACK", "LINK_OVERDUE", "EID_MISSED", "EID_DUE"):
+        task(agreed, kind=kind, days=-5 if kind == "EID_MISSED" else 0)
+    run()
+    message = OutboundMessage.objects.get()
+    assert not any("\n" in value for value in message.render_arguments.values())
+    assert len(whatsapp.render(message.template_key, message.render_arguments)) <= 1024
+    for text in whatsapp.TEMPLATES.values():
+        assert not text.startswith("{") and not text.endswith("}")
+
+
+# -- Whether it is still true ------------------------------------------------------
+
+
+@pytest.mark.parametrize(("kind", "change"), [
+    ("EID_DUE", {"status": "ATTENDED"}),
+    ("EID_MISSED", {"status": "CANCELLED"}),
+    ("EID_MISSED", {"status": "RESCHEDULED", "days": 20}),
+    ("POS_UNACK", {"result_acknowledged_at": timezone.now()}),
+    ("LINK_OVERDUE", {"status": "STARTED"}),
+])
+def test_work_that_is_done_is_not_sent_again(meta, agreed, task, kind, change):
+    days = change.pop("days", 2) if "days" in change else 2
+    alert = task(agreed, kind=kind, days=days)
+    model = {"EID_DUE": EidAppointment, "EID_MISSED": EidAppointment,
+             "POS_UNACK": EidSample, "LINK_OVERDUE": ArtLinkage}[kind]
+    if days == 2:
+        assert len(lines(agreed)) == 1
+    model.objects.filter(pk=alert.subject_id).update(**change)
+    assert lines(agreed) == []
+
+
+@pytest.mark.parametrize("outcome", ["DECEASED", "TRANSFERRED", "NEG_DISCHARGED", "POS_ON_ART"])
+def test_nobody_is_sent_to_a_family_that_has_left_or_lost_the_child(meta, agreed, task, outcome):
+    alert = task(agreed)
+    Infant.objects.filter(pk=alert.infant.pk).update(outcome=outcome)
+    assert lines(agreed) == []
+
+
+def test_a_mother_who_transferred_is_not_on_the_list(meta, agreed, task):
+    task(agreed)
+    Client.objects.update(status="TRANSFERRED")
+    assert lines(agreed) == []
+
+
+def test_a_new_day_replaces_the_old_one(meta, agreed, task):
+    task(agreed, kind="EID_MISSED", status="OPEN", days=2)
+    EidAppointment.objects.update(status="RESCHEDULED")
+    assert f"the appointment is on {day(timezone.localdate() + timedelta(days=2))}" in lines(agreed)[0]
+
+
+@pytest.mark.parametrize(("days", "words"), [
+    (0, "the appointment is TODAY"), (-1, "Ask the family if they went"),
+])
+def test_the_words_follow_the_day(meta, agreed, task, days, words):
+    task(agreed, days=days)
+    assert words in lines(agreed)[0]
+
+
+def test_before_the_supervisor_has_read_a_result_she_is_not_sent_to_the_family(
+    meta, agreed, task
+):
+    """One line for each child, and the call to the supervisor comes first."""
+    alert = task(agreed, kind="LINK_OVERDUE")
+    alert_about(EidSample.objects.get(), "POS_UNACK", agreed)
+    assert lines(agreed) == [
+        f"{alert.infant.baby_code}: URGENT. Call your supervisor today, before you "
+        f"contact the family."
+    ]
+
+
+def test_a_visit_and_a_phone_need_no_code(meta, visit_factory):
+    visit = visit_factory(household=None, reported=None, accuracy=None)
+    visit.flagged_for_review = True
+    visit.server_received_at = None
+    visit.save()
+    mentor = visit.mentor_mother
+    alert_about(visit, "VISIT_FLAG", mentor)
+    alert_about(mentor, "SYNC_BACKLOG", mentor)
+    first, second = lines(mentor)
+    assert "records that are not sent yet" in first
+    assert second == f"Your visit on {day(visit.visit_date)}: talk to your supervisor about it."
+    type(visit).objects.update(reviewed_at=timezone.now(), server_received_at=timezone.now())
+    assert lines(mentor) == []
+
+
+def test_each_mentor_mother_gets_only_her_own(meta, agreed, task):
+    other = MentorMother.objects.create(
+        facility=agreed.facility, staff_code="MM-TEST-002", full_name="x", phone_number=PHONE
+    )
+    hers, theirs = task(agreed), task(other)
+    both = tasks_for([agreed, other])
+    assert [t.text[:8] for t in both[agreed.pk]] == [hers.infant.baby_code]
+    assert [t.text[:8] for t in both[other.pk]] == [theirs.infant.baby_code]
+
+
+def test_no_message_names_anybody_or_says_what_it_is_about(meta, agreed, task, run, call):
+    for kind in ("POS_UNACK", "LINK_OVERDUE", "EID_MISSED", "EID_DUE"):
+        task(agreed, kind=kind, days=-5 if kind == "EID_MISSED" else 1)
+    run()
+    call(**says("TASKS"))
+    for message in OutboundMessage.objects.all():
+        body = whatsapp.render(message.template_key, message.render_arguments)
+        assert whatsapp.check_whatsapp_body(body).passed
+        assert "Amina" not in body and "CL-W" not in body
+
+
 @pytest.mark.parametrize("key", [*whatsapp.REMINDERS, *whatsapp.REPLIES])
 def test_every_text_passes_the_stricter_guard(key):
-    result = whatsapp.check_whatsapp_body(whatsapp.render(key, {"tasks": "You have 12 tasks"}))
+    text = whatsapp.example(key) if key in whatsapp.REMINDERS else whatsapp.REPLIES[key]
+    result = whatsapp.check_whatsapp_body(text)
     assert result.passed, result.violations
 
 
 @pytest.mark.parametrize("body", [
-    "Baby BX7K2MQP needs a visit", "See BX7K2MQP", "MM-TS-01-1 has tasks",
-    "Go to the clinic", "An appointment is due", "Her result is ready", "APIN tasks",
-    "Two clients wait", "HIV",
+    "Baby BX7K2MQP needs a visit", "MM-TS-01-1 has tasks", "See CL-TS-0001",
+    "Go to the clinic", "A test is due", "Her result is ready", "APIN tasks",
+    "Two clients wait", "HIV", "Call 08031234567",
 ])
 def test_the_guard_refuses_what_an_sms_may_hold(body):
     assert not whatsapp.check_whatsapp_body(body).passed
 
 
 def test_a_text_that_fails_the_guard_never_leaves(meta, agreed, monkeypatch, task, run):
-    monkeypatch.setitem(
-        whatsapp.REMINDERS, "tasks_today",
-        {**whatsapp.REMINDERS["tasks_today"], "text": "{tasks} at the clinic"},
-    )
+    monkeypatch.setitem(whatsapp.TEMPLATES, 1, "{summary} {first} at the clinic")
     task(agreed)
     run()
     assert (meta.payloads, meta.texts) == ([], [])
@@ -170,8 +336,9 @@ def test_a_text_that_fails_the_guard_never_leaves(meta, agreed, monkeypatch, tas
 def test_the_runbook_gives_meta_the_text_the_code_checks():
     """Meta sends the text that it approved. The guard checks the one in the code."""
     runbook = (settings.BASE_DIR.parent / "docs" / "RUNBOOK.md").read_text()
-    for reminder in whatsapp.REMINDERS.values():
-        assert "> " + reminder["text"].replace("{tasks}", "{{tasks}}") + "\n" in runbook
+    for number, text in whatsapp.TEMPLATES.items():
+        given = text.replace("{", "{{").replace("}", "}}")
+        assert f"`mmdsa_tasks_{number}`:\n\n```text\n{given}\n```" in runbook
 
 
 # -- Who gets it -----------------------------------------------------------------
@@ -197,7 +364,7 @@ def test_no_tasks_means_no_message(meta, agreed, run):
 def test_the_afternoon_run_is_only_for_urgent_tasks(meta, agreed, task, run):
     task(agreed)
     assert run("urgent_tasks") == {"queued": 0}
-    task(agreed, severity="CRITICAL")
+    task(agreed, kind="LINK_OVERDUE")
     assert run("urgent_tasks") == {"queued": 1}
 
 
@@ -205,7 +372,7 @@ def test_a_second_run_on_the_same_day_sends_nothing(meta, agreed, task, run):
     task(agreed)
     run()
     assert run() == {"queued": 0}
-    OutboundMessage.objects.update(queued_at=timezone.now() - timezone.timedelta(days=1))
+    OutboundMessage.objects.update(queued_at=timezone.now() - timedelta(days=1))
     assert run() == {"queued": 1}
 
 
@@ -222,7 +389,7 @@ def test_a_stop_that_arrives_while_the_reminder_waits_wins(meta, agreed, task):
 def test_yesterdays_reminder_is_not_sent_today(meta, agreed, task):
     task(agreed)
     whatsapp.run_reminder("tasks_today")
-    OutboundMessage.objects.update(queued_at=timezone.now() - timezone.timedelta(days=1))
+    OutboundMessage.objects.update(queued_at=timezone.now() - timedelta(days=1))
     gateway.dispatch(str(OutboundMessage.objects.get().pk))
     assert meta.payloads == []
 
@@ -258,8 +425,12 @@ def test_a_failed_reminder_becomes_one_text(meta, agreed, task, run, call):
     failed = {"id": "w1", "status": "failed", "errors": [{"code": 131026}]}
     call(statuses=[failed])
     call(statuses=[failed])
+    code = Infant.objects.get().baby_code
+    appointment = day(timezone.localdate() + timedelta(days=2))
     assert meta.texts == [
-        "You have 1 task in MMDSA today. Please open MMDSA to see the details."
+        f"MMDSA reminder. You have 1 task today. First: {code}: the appointment is on "
+        f"{appointment}. Remind the family, and ask if they can come. Then record in "
+        f"MMDSA what you did."
     ]
 
 
@@ -270,7 +441,7 @@ def test_two_hours_without_delivery_becomes_one_text(
     run()
     with django_capture_on_commit_callbacks(execute=True):
         assert gateway.reconcile()["texted_instead"] == 0
-    OutboundMessage.objects.update(sent_at=timezone.now() - timezone.timedelta(hours=3))
+    OutboundMessage.objects.update(sent_at=timezone.now() - timedelta(hours=3))
     with django_capture_on_commit_callbacks(execute=True):
         assert gateway.reconcile()["texted_instead"] == 1
         assert gateway.reconcile()["texted_instead"] == 0
@@ -321,14 +492,14 @@ def test_stop_stops_and_only_she_can_start_again(meta, agreed, task, run, call, 
     assert changes.count() == 2
 
 
-def test_tasks_answers_with_a_number(meta, agreed, task, call):
+def test_tasks_answers_with_the_list(meta, agreed, task, call):
     call(**says("tasks"))
-    task(agreed)
+    alert = task(agreed)
     call(**says("TASKS please", id="in2"))
-    assert [p["text"]["body"] for p in meta.payloads] == [
-        "You have no tasks waiting in MMDSA now.",
-        "You have 1 task in MMDSA now. Please open MMDSA to see the details.",
-    ]
+    empty, full = [p["text"]["body"] for p in meta.payloads]
+    assert empty == "You have no open tasks now."
+    assert full.startswith(f"You have 1 task.\n\n1. {alert.infant.baby_code}: the appointment")
+    assert "call your supervisor" in full
 
 
 def test_what_she_types_is_not_stored(meta, agreed, call, caplog):

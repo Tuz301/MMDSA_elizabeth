@@ -70,18 +70,24 @@ acknowledged.
 
 ## The WhatsApp reminders
 
-The scheduler sends each mentor mother a count of her open tasks. It never sends
-what the tasks are.
+The scheduler sends each mentor mother her most urgent tasks: the Baby Code, what
+to do, and by when. It never sends a name, a result or a clinical word.
 
 | Time (Lagos), Monday to Saturday | Name | Who gets it |
 |---|---|---|
 | 07:30 | `tasks_today` | Each mentor mother who agreed and has an open alert |
 | 15:00 | `urgent_tasks` | The same, but only if an open alert is critical |
 
+- A reminder gives three tasks. TASKS gives the full list. Each child has one line.
+- Each line comes from the record as it is now. Work that is done is left out, and
+  so is a child who died, moved away or finished. The alert can still be open.
+- If nobody has acknowledged a positive result, the line tells her to call the
+  supervisor and not to contact the family yet.
 - She gets nothing before she agrees. A supervisor records the agreement on the
   Reminders page, or she turns it on in Settings.
 - STOP ends the messages. After that, only she can start them again.
-- If WhatsApp does not deliver a reminder in two hours, she gets a text.
+- If WhatsApp does not deliver a reminder in two hours, she gets a text with the
+  first task.
 - The bot answers TASKS, STOP and START. It answers all other messages with
   instructions, and does not store them. It cannot close a task.
 - The bot does not answer an unknown number.
@@ -96,7 +102,7 @@ Until all four values are set, no reminder is sent.
    that a person uses in the WhatsApp app does not work.
 2. Set the display name to MMDSA. Do not put APIN, HIV, mother or clinic in the
    name, the picture or the description. She sees them above each message.
-3. Submit the two templates below. Use the category "utility", the language
+3. Submit the three templates below, for one, two and three tasks. Use the category "utility", the language
    "English" (`en`) and the parameter format "named".
 4. Set `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET` and
    `WHATSAPP_VERIFY_TOKEN`. Use a permanent token. A test token stops after some
@@ -106,15 +112,57 @@ Until all four values are set, no reminder is sent.
 6. Turn on one test handset. Then run
    `whatsapp.run_reminder("tasks_today")` from a shell and send STOP.
 
-`mmdsa_tasks_today`:
+`mmdsa_tasks_1`:
 
-> Good morning. {{tasks}} in MMDSA today. Please open MMDSA to see the details. Reply TASKS at any time to get the count, or STOP to stop these messages.
+```text
+MMDSA reminder. {{summary}}
 
-`mmdsa_urgent_tasks`:
+Task 1. {{first}}
 
-> Good afternoon. {{tasks}} still urgent in MMDSA. Please open MMDSA now. Reply STOP to stop these messages.
+Talk to the family in private. Then record in MMDSA what you did. If you cannot do a task today, call your supervisor.
 
-Do not change a text in the code alone. Meta sends the text that it approved. A
+Reply TASKS for your full list, or STOP to stop these messages.
+```
+
+`mmdsa_tasks_2`:
+
+```text
+MMDSA reminder. {{summary}}
+
+Task 1. {{first}}
+Task 2. {{second}}
+
+Talk to the family in private. Then record in MMDSA what you did. If you cannot do a task today, call your supervisor.
+
+Reply TASKS for your full list, or STOP to stop these messages.
+```
+
+`mmdsa_tasks_3`:
+
+```text
+MMDSA reminder. {{summary}}
+
+Task 1. {{first}}
+Task 2. {{second}}
+Task 3. {{third}}
+
+Talk to the family in private. Then record in MMDSA what you did. If you cannot do a task today, call your supervisor.
+
+Reply TASKS for your full list, or STOP to stop these messages.
+```
+
+Meta asks for an example of each value. Use these:
+
+| Value | Example |
+|---|---|
+| `summary` | You have 3 tasks today. |
+| `first` | BX7K2MQP: URGENT. Call your supervisor today, before you contact the family. |
+| `second` | BR4TN8WC: did not come on Tue 6 January. Visit the family and agree a new day. |
+| `third` | BM6PH3VE: the appointment is on Wed 14 January. Remind the family, and ask if they can come. |
+
+The words for each kind of task are in `backend/apps/messaging/guidance.py`. They
+are values, so a change there needs no approval. Do not change a template in the
+code alone. Meta sends the text that it approved. A
 new text needs a new template.
 
 ## When an alarm fires

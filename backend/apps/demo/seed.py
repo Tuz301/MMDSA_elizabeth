@@ -375,7 +375,9 @@ class Builder:
                     "facility": mentor.facility, "recipient_kind": "MENTOR_MOTHER",
                     "recipient_msisdn": mentor.phone_number,
                     "recipient_reference": mentor.staff_code,
-                    "render_arguments": {"tasks": f"You have {self.rng.randint(1, 6)} tasks"},
+                    "render_arguments": {
+                        "summary": f"You have {self.rng.randint(2, 6)} tasks today."
+                    },
                 }
                 self.new(
                     OutboundMessage, channel="WHATSAPP", template_key="tasks_today",

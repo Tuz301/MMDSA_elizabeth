@@ -122,7 +122,10 @@ DEFAULT_TEMPLATES = [
         # Sent when WhatsApp did not deliver the reminder. See whatsapp.py.
         "key": "tasks_waiting",
         "language": "en",
-        "body": "{tasks} in MMDSA today. Please open MMDSA to see the details.",
+        "body": (
+            "MMDSA reminder. {summary} First: {first} Then record in MMDSA what "
+            "you did."
+        ),
         "expects_reply": False,
         "reply_keywords": [],
     },

@@ -6,9 +6,9 @@ disclose her own status as well as a client's. WhatsApp adds a second reason for
 care: its messaging policy restricts health information, and Meta, a company
 outside Nigeria, processes each message. Five rules follow.
 
-1. A message says how many tasks wait and nothing about them. No baby code, no
-   appointment, no clinic word. The SMS guard permits a baby code. This one does
-   not.
+1. A message tells her what to do, for which Baby Code, and by when. It holds no
+   name, no result and no clinical word, and it does not say "baby" or "clinic".
+   See guidance.py. The guard here is stricter than the guard for SMS.
 2. Nobody gets a message before she has agreed. When she sends STOP the messages
    stop, and only she can start them again.
 3. The bot never stores what she typed. She may type a name.
@@ -33,69 +33,73 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Count, Q
 from django.utils import timezone
 
 from apps.audit.models import AuditAction
 from apps.audit.services import record as audit_record
 from apps.registry.models import MentorMother
 
-from .guards import BABY_CODE_PATTERN, PROGRAMME_CODE_PATTERN, GuardResult, check_outbound_body
+from .guards import PROGRAMME_CODE_PATTERN, GuardResult, check_outbound_body
+from .guidance import Task, tasks_for
 from .models import InboundMessage, OutboundMessage, ReminderSchedule
 
 logger = logging.getLogger(__name__)
 
 #: The automatic runs. Times are West Africa Time, Monday to Saturday.
 REMINDERS = {
-    "tasks_today": {
-        "name": "Morning tasks",
-        "hour": 7,
-        "minute": 30,
-        "urgent_only": False,
-        "text": (
-            "Good morning. {tasks} in MMDSA today. Please open MMDSA to see the "
-            "details. Reply TASKS at any time to get the count, or STOP to "
-            "stop these messages."
-        ),
-    },
-    "urgent_tasks": {
-        "name": "Afternoon check",
-        "hour": 15,
-        "minute": 0,
-        "urgent_only": True,
-        "text": (
-            "Good afternoon. {tasks} still urgent in MMDSA. Please open MMDSA "
-            "now. Reply STOP to stop these messages."
-        ),
-    },
+    "tasks_today": {"name": "Morning tasks", "hour": 7, "minute": 30, "urgent_only": False},
+    "urgent_tasks": {"name": "Afternoon check", "hour": 15, "minute": 0, "urgent_only": True},
+}
+
+#: How many tasks a reminder spells out. TASKS gives the rest.
+SPELLED_OUT = ("first", "second", "third")
+
+#: What Meta approves: one template for one, two and three tasks, because a
+#: value may not hold a line break and a template may not leave a value empty.
+TEMPLATES = {
+    n: "MMDSA reminder. {summary}\n\n"
+    + "\n".join(f"Task {i}. {{{name}}}" for i, name in enumerate(SPELLED_OUT[:n], 1))
+    + (
+        "\n\nTalk to the family in private. Then record in MMDSA what you did. If you "
+        "cannot do a task today, call your supervisor.\n\n"
+        "Reply TASKS for your full list, or STOP to stop these messages."
+    )
+    for n in (1, 2, 3)
 }
 
 #: What the bot answers. WhatsApp accepts free text for 24 hours after she
 #: writes, so these need no approval from Meta.
 REPLIES = {
-    "wa_tasks": "{tasks} in MMDSA now. Please open MMDSA to see the details.",
-    "wa_no_tasks": "You have no tasks waiting in MMDSA now.",
+    "wa_tasks": (
+        "{summary}\n\n{list}\n\nTalk to the family in private. Then record in MMDSA "
+        "what you did. If you cannot do a task today, call your supervisor."
+    ),
+    "wa_no_tasks": "You have no open tasks now.",
     "wa_stopped": (
         "You will get no more of these messages. Send START if you want them again."
     ),
     "wa_started": (
-        "Thank you. You will get a short message on the days when tasks wait for "
-        "you. Send STOP to stop them."
+        "Thank you. On the days when you have tasks, you will get a message that "
+        "says what to do first. Send STOP to stop them."
     ),
     "wa_help": (
         "This is an automatic service and nobody reads this chat. Reply TASKS for "
-        "the number of tasks that wait for you, or STOP to stop these messages. "
-        "For anything else, please call your supervisor. Do not send names here."
+        "your list of tasks, or STOP to stop these messages. For anything else, "
+        "please call your supervisor. Do not send names here."
     ),
 }
+#: A longer list is hard to use on a phone. MMDSA has them all.
+LONGEST_LIST = 15
 
 #: Added to the words that no SMS may hold.
 _NOT_ON_WHATSAPP = re.compile(
     r"\b(bab(y|ies)|infants?|child(ren)?|mothers?|mentors?|clients?|patients?"
-    r"|famil(y|ies)|clinics?|hospitals?|health|appointments?|samples?|tests?"
-    r"|visits?|results?|facility|apin|ihvn)\b",
+    r"|clinics?|hospitals?|health|samples?|tests?|results?|facility|apin|ihvn)\b",
     re.IGNORECASE,
 )
+
+#: Meta's limit for a reminder is 1,024. The longest reminder is far below it.
+MAX_LENGTH = 4096
 
 SETTINGS_NEEDED = ("TOKEN", "PHONE_NUMBER_ID", "APP_SECRET", "VERIFY_TOKEN")
 
@@ -105,22 +109,53 @@ def is_connected() -> bool:
 
 
 def check_whatsapp_body(body: str) -> GuardResult:
-    """The SMS guard, and then the stricter rule: a count, and nothing about it."""
-    violations = list(check_outbound_body(body).violations)
+    """The SMS guard, and then the stricter rule: a Baby Code, and no word about it."""
+    violations = list(check_outbound_body(body, limit=MAX_LENGTH).violations)
     if found := _NOT_ON_WHATSAPP.search(body):
         violations.append(f"The body contains the word {found.group(0)!r}.")
-    if BABY_CODE_PATTERN.search(body) or PROGRAMME_CODE_PATTERN.search(body):
-        violations.append("The body contains a programme code.")
+    if PROGRAMME_CODE_PATTERN.search(body):
+        violations.append("The body contains the code of an adult.")
     return GuardResult(passed=not violations, violations=violations)
 
 
-def in_words(count: int) -> str:
-    return f"You have {count} task{'' if count == 1 else 's'}"
+def _count(tasks: list[Task]) -> str:
+    return f"{len(tasks)} task{'' if len(tasks) == 1 else 's'}"
+
+
+def reminder_values(key: str, tasks: list[Task]) -> dict[str, str]:
+    """The values for one reminder: a summary, and up to three tasks."""
+    if REMINDERS[key]["urgent_only"]:
+        one = len(tasks) == 1
+        summary = f"{len(tasks)} urgent task{' is' if one else 's are'} still open."
+    else:
+        summary = f"You have {_count(tasks)} today."
+    if len(tasks) > len(SPELLED_OUT):
+        summary += " Start with these."
+    return {
+        "summary": summary,
+        **{name: task.text for name, task in zip(SPELLED_OUT, tasks, strict=False)},
+    }
+
+
+def _template(arguments: dict) -> int:
+    return sum(name in arguments for name in SPELLED_OUT)
 
 
 def render(key: str, arguments: dict) -> str:
-    text = REMINDERS[key]["text"] if key in REMINDERS else REPLIES[key]
+    text = TEMPLATES[_template(arguments)] if key in REMINDERS else REPLIES[key]
     return text.format(**arguments)
+
+
+def example(key: str) -> str:
+    """The reminder as she sees it, with made-up codes, for the Reminders page."""
+    tasks = [
+        Task("BX7K2MQP: URGENT. Visit the family today. Ask what stops them from "
+             "coming, and tell your supervisor.", True),
+        Task("BR4TN8WC: the appointment is on Wed 14 January. Remind the family, and "
+             "ask if they can come.", False),
+    ]
+    urgent_only = REMINDERS[key]["urgent_only"]
+    return render(key, reminder_values(key, [t for t in tasks if t.urgent or not urgent_only]))
 
 
 # ---------------------------------------------------------------------------
@@ -134,22 +169,6 @@ def who_agreed():
         whatsapp_agreed_at__isnull=False,
         whatsapp_stopped_at__isnull=True,
     )
-
-
-def _open_tasks(mentors) -> dict:
-    """Open tasks for each mentor mother: the same ones her Alerts page shows."""
-    from apps.alerts.models import Alert, Severity
-
-    rows = (
-        Alert.objects.filter(
-            assigned_mentor_mother__in=mentors,
-            status__in=[Alert.Status.OPEN, Alert.Status.ESCALATED],
-        )
-        .order_by()
-        .values("assigned_mentor_mother")
-        .annotate(every=Count("id"), urgent=Count("id", filter=Q(severity=Severity.CRITICAL)))
-    )
-    return {row["assigned_mentor_mother"]: row for row in rows}
 
 
 def run_reminder(key: str) -> dict:
@@ -170,7 +189,7 @@ def run_reminder(key: str) -> dict:
             return {"queued": 0, "reason": "paused"}
 
         mentors = list(who_agreed().select_related("facility"))
-        tasks = _open_tasks(mentors)
+        tasks = tasks_for(mentors)
         reminded = set(
             OutboundMessage.objects.filter(
                 template_key=key, queued_at__date=timezone.localdate()
@@ -178,10 +197,10 @@ def run_reminder(key: str) -> dict:
         )
         queued = 0
         for mentor in mentors:
-            count = tasks.get(mentor.pk, {}).get("urgent" if reminder["urgent_only"] else "every", 0)
-            if not count or mentor.staff_code in reminded:
+            hers = [t for t in tasks[mentor.pk] if t.urgent or not reminder["urgent_only"]]
+            if not hers or mentor.staff_code in reminded:
                 continue
-            _queue(mentor, key, {"tasks": in_words(count)})
+            _queue(mentor, key, reminder_values(key, hers))
             queued += 1
 
         schedule.last_run_at = timezone.now()
@@ -288,14 +307,20 @@ def post(message: OutboundMessage, body: str) -> dict:
         payload |= {
             "type": "template",
             "template": {
-                "name": f"mmdsa_{message.template_key}",
+                "name": f"mmdsa_tasks_{_template(message.render_arguments)}",
                 "language": {"code": "en"},
                 "components": [
                     {
                         "type": "body",
                         "parameters": [
-                            {"type": "text", "parameter_name": name, "text": str(value)}
-                            for name, value in message.render_arguments.items()
+                            {
+                                "type": "text",
+                                "parameter_name": name,
+                                "text": message.render_arguments[name],
+                            }
+                            # The database does not keep the order of the values.
+                            for name in ("summary", *SPELLED_OUT)
+                            if name in message.render_arguments
                         ],
                     }
                 ],
@@ -405,9 +430,13 @@ def handle_message(*, number: str, user_id: str, text: str, provider_id: str) ->
             set_agreement(mentor, True, by_herself=True, how="She sent START.")
             _queue(mentor, "wa_started", {})
         elif command == "TASKS":
-            count = _open_tasks([mentor]).get(mentor.pk, {}).get("every", 0)
-            if count:
-                _queue(mentor, "wa_tasks", {"tasks": in_words(count)})
+            tasks = tasks_for([mentor])[mentor.pk]
+            if tasks:
+                lines = [f"{i}. {task.text}" for i, task in enumerate(tasks[:LONGEST_LIST], 1)]
+                if len(tasks) > LONGEST_LIST:
+                    lines.append(f"{len(tasks) - LONGEST_LIST} more are in MMDSA.")
+                values = {"summary": f"You have {_count(tasks)}.", "list": "\n".join(lines)}
+                _queue(mentor, "wa_tasks", values)
             else:
                 _queue(mentor, "wa_no_tasks", {})
         else:

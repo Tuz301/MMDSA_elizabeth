@@ -139,8 +139,8 @@ function People({ me }: { me: Me }) {
 }
 
 const MEANING: Record<WhatsApp, string> = {
-  ON: "She agreed. She gets a message on the days when tasks wait for her.",
-  OFF: "She gets no WhatsApp message. Ask her first: other people may read her phone.",
+  ON: "She agreed. On the days when she has tasks, a message says what to do first.",
+  OFF: "Ask her first. Tell her that the messages show programme codes and what to do, and that other people may read her phone.",
   STOPPED:
     "She stopped these messages herself. Only she can start them again: she sends START to the MMDSA number, or uses Settings.",
 };

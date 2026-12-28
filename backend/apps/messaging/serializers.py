@@ -99,7 +99,7 @@ class ReminderSerializer(serializers.Serializer):
     key = serializers.CharField()
     name = serializers.CharField()
     time = serializers.CharField(help_text="West Africa Time, Monday to Saturday.")
-    text = serializers.CharField(help_text="The wording, with an example number.")
+    text = serializers.CharField(help_text="The wording, with made-up codes.")
     on = serializers.BooleanField()
     last_run_at = serializers.DateTimeField(allow_null=True)
 

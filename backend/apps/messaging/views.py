@@ -126,7 +126,7 @@ class RemindersView(GenericAPIView):
                         "key": key,
                         "name": reminder["name"],
                         "time": f"{reminder['hour']:02d}:{reminder['minute']:02d}",
-                        "text": whatsapp.render(key, {"tasks": whatsapp.in_words(3)}),
+                        "text": whatsapp.example(key),
                         "on": schedules[key].is_active if key in schedules else True,
                         "last_run_at": getattr(schedules.get(key), "last_run_at", None),
                     }

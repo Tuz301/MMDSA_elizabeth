@@ -110,8 +110,8 @@ function MyReminders({ on }: { on: boolean }) {
       </div>
       <ErrorBanner error={change.error} />
       <p>
-        A short message on the days when tasks wait for you. It gives only a number, never a
-        name, a code or a clinic.
+        On the days when you have tasks, a message says what to do first, for which programme
+        code, and by when. It never gives a name.
       </p>
     </section>
   );
