@@ -28,6 +28,9 @@ from apps.visits.models import HomeVisit
 class Task:
     text: str
     urgent: bool
+    #: The family it is about, for the phone app. Never part of a message.
+    client_code: str = ""
+    baby_code: str = ""
 
 
 #: The most urgent first. One child gets one line, so the first one wins. A
@@ -134,7 +137,7 @@ def tasks_for(mentors: list[MentorMother]) -> dict:
         if alert.alert_type == AlertType.SYNC_BACKLOG:
             if mentor_id not in holding:
                 continue
-            about = "phone"
+            about, codes = "phone", {}
             text = (
                 "Your phone holds records that are not sent yet. Open MMDSA where "
                 "you have network."
@@ -142,7 +145,7 @@ def tasks_for(mentors: list[MentorMother]) -> dict:
         elif isinstance(subject, HomeVisit):
             if not subject.flagged_for_review or subject.reviewed_at:
                 continue
-            about = subject.pk
+            about, codes = subject.pk, {}
             text = f"Your visit on {day(subject.visit_date)}: talk to your supervisor about it."
         else:
             result = _infant_task(alert, subject, today)
@@ -152,8 +155,10 @@ def tasks_for(mentors: list[MentorMother]) -> dict:
             if infant.outcome not in _STILL_FOLLOWED or infant.mother.status in _LEFT:
                 continue
             about, text = infant.pk, f"{infant.baby_code}: {action}"
+            codes = {"client_code": infant.mother.client_code, "baby_code": infant.baby_code}
         if (mentor_id, about) in seen:
             continue
         seen.add((mentor_id, about))
-        found[mentor_id].append(Task(text, urgent=alert.severity == Severity.CRITICAL))
+        urgent = alert.severity == Severity.CRITICAL
+        found[mentor_id].append(Task(text, urgent=urgent, **codes))
     return found
